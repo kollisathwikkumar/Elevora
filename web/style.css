@@ -29,12 +29,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,.m
   top:0;
   left:0;
   right:0;
-  height:64px;
+  height:56px;
   z-index:30;
   display:flex;
   align-items:center;
-  gap:32px;
-  padding:0 max(28px,calc((100vw - 1500px)/2));
+  gap:28px;
+  padding:0 max(24px,calc((100vw - 1500px)/2));
   color:#ffffff;
   background:linear-gradient(to bottom,rgba(7,9,12,.58),rgba(7,9,12,0));
   border-bottom:1px solid transparent;
@@ -54,7 +54,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,.m
 .brand{
   display:inline-flex;
   align-items:center;
-  gap:10px;
+  gap:9px;
   font-size:17px;
   font-weight:650;
   letter-spacing:-.03em;
@@ -72,33 +72,51 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,.m
 .topbar.is-light .brand-logo--dark{display:block}
 
 .nav-links{
-  height:100%;
   display:flex;
-  gap:24px;
-  align-items:stretch;
+  gap:22px;
+  align-items:center;
   flex:1;
 }
 .nav-links button{
-  padding:0 2px;
+  position:relative;
+  padding:6px 2px;
   border:0;
   background:transparent;
   color:rgba(255,255,255,.68);
   font-size:14px;
   font-weight:550;
-  border-bottom:2px solid transparent;
-  transition:color .15s ease,border-color .15s ease;
+  line-height:1.25;
+  transition:color .15s ease;
+}
+.nav-links button::after{
+  content:"";
+  position:absolute;
+  left:0;
+  right:0;
+  bottom:0;
+  height:2px;
+  border-radius:1px;
+  background:currentColor;
+  opacity:0;
+  transform:scaleX(0);
+  transform-origin:center;
+  transition:transform .18s ease,opacity .15s ease;
 }
 .nav-links button:hover,.nav-links .nav-selected{
   color:#ffffff;
-  border-bottom-color:#ffffff;
+}
+.nav-links button:hover::after,.nav-links .nav-selected::after{
+  opacity:1;
+  transform:scaleX(1);
 }
 .topbar.is-light .nav-links button{color:var(--muted)}
 .topbar.is-light .nav-links button:hover,.topbar.is-light .nav-links .nav-selected{
   color:var(--ink);
-  border-bottom-color:var(--ink);
 }
 
-.nav-cta{
+.button.nav-cta{
+  min-height:34px;
+  padding:6px 13px;
   background:rgba(255,255,255,.94);
   color:#0c1014;
   border-color:transparent;
@@ -217,7 +235,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,.m
 }
 .sg-progress{
   position:fixed;
-  top:64px;
+  top:56px;
   left:0;
   right:0;
   height:2px;
@@ -559,7 +577,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,.m
 
 /* Workspace & Study results */
 main{max-width:1556px;margin:auto;padding:36px 28px 56px}
-#workspace,#research{position:relative;z-index:1;padding-top:96px;padding-bottom:190px;min-height:100svh}
+#workspace,#research{position:relative;z-index:1;padding-top:88px;padding-bottom:190px;min-height:100svh}
 .heading{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin:0 0 20px}
 .heading p:last-child{margin:5px 0 0;color:var(--muted);font-size:14px}
 .section-tag{font-size:10px;font-weight:750;letter-spacing:.15em;color:var(--muted);margin:0 0 4px}
@@ -675,8 +693,8 @@ thead th{font-size:11px;color:var(--muted)}
 }
 @media(max-width:500px){
   .sidebar{grid-template-columns:1fr}
-  .topbar{height:auto;min-height:58px;padding-block:8px;flex-wrap:wrap}
-  .nav-links{order:3;flex-basis:100%;height:34px}
+  .topbar{height:auto;min-height:52px;padding-block:8px;flex-wrap:wrap}
+  .nav-links{order:3;flex-basis:100%;gap:16px}
   .topbar>#open-import{margin-left:auto}
   .heading{align-items:flex-start;flex-direction:column;gap:9px}
   .analysis .panel-title{flex-wrap:wrap}
