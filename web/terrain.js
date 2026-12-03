@@ -34,20 +34,24 @@ export class TerrainView {
         Promise.resolve(this.canvas.requestPointerLock()).catch(() => {});
       }
     });
-    document.addEventListener('mousemove', e => {
+    this._onMouseMove = e => {
       if (this.fly && document.pointerLockElement === this.canvas) {
         this.dirty = true;
         this.camera.rotation.y -= e.movementX * .002;
         this.camera.rotation.x = THREE.MathUtils.clamp(this.camera.rotation.x - e.movementY*.002,-1.52,1.52);
       }
-    });
-    document.addEventListener('keydown', e => {
+    };
+    this._onKeyDown = e => {
       if (!this.fly || !this.active || document.pointerLockElement !== this.canvas) return;
       if (/^[wasdqe]$/i.test(e.key)) { e.preventDefault(); this.keys.add(e.key.toLowerCase()); }
-    });
-    document.addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
-    document.addEventListener('pointerlockchange', () => this.keys.clear());
-    window.addEventListener('blur', () => this.keys.clear());
+    };
+    this._onKeyUp = e => this.keys.delete(e.key.toLowerCase());
+    this._onClearKeys = () => this.keys.clear();
+    document.addEventListener('mousemove', this._onMouseMove);
+    document.addEventListener('keydown', this._onKeyDown);
+    document.addEventListener('keyup', this._onKeyUp);
+    document.addEventListener('pointerlockchange', this._onClearKeys);
+    window.addEventListener('blur', this._onClearKeys);
     this.resize = new ResizeObserver(() => {
       if (!host.clientWidth || !host.clientHeight) return;
       this.renderer.setSize(host.clientWidth, host.clientHeight, false);
@@ -247,6 +251,20 @@ export class TerrainView {
     }
     textures.forEach(texture => texture.dispose());
     this.objects = this.mesh = this.base = this.skirt = this.crowns = null;
+  }
+
+  dispose() {
+    this.visible(false);
+    this.renderer.setAnimationLoop(null);
+    this.resize.disconnect();
+    document.removeEventListener('mousemove', this._onMouseMove);
+    document.removeEventListener('keydown', this._onKeyDown);
+    document.removeEventListener('keyup', this._onKeyUp);
+    document.removeEventListener('pointerlockchange', this._onClearKeys);
+    window.removeEventListener('blur', this._onClearKeys);
+    this.clearSurface();
+    this.orbit.dispose();
+    this.renderer.dispose();
   }
 
   async setObjects(data, geo, photoUrl, groundUrl, scale, relative, ticket) {

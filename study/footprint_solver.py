@@ -33,7 +33,8 @@ def model(W, y, R, shift):
     K=rough(C)
     # Verify the eliminated terrain coefficients give an exact right inverse and null modes.
     check=np.stack([Ay@C[:,:,k]@Ax.T for k in range(5)],axis=2)
-    assert np.max(np.abs(check-values))<1e-8
+    if not np.isfinite(C).all() or np.max(np.abs(check-values))>=1e-8:
+        raise ValueError("Footprint model could not invert the coarse box-mean operator.")
     return C,K
 
 def constrained_fit(K,q):

@@ -9,7 +9,7 @@ from PIL import Image, ImageOps
 import rasterio
 from rasterio.crs import CRS
 from rasterio.enums import Resampling
-from rasterio.errors import RasterioIOError
+from rasterio.errors import RasterioError
 from rasterio.io import MemoryFile
 from rasterio.transform import from_bounds
 from rasterio.warp import reproject
@@ -19,6 +19,7 @@ MODEL = "depth-anything/Depth-Anything-V2-Small-hf"
 REVISION = "5426e4f0f36572d16453bbda7a8389317b1bef99"
 SIZE = 512
 TEXTURE_LIMIT = 4096
+Image.MAX_IMAGE_PIXELS = 80_000_000
 model_lock = Lock()
 backend = None
 
@@ -44,7 +45,7 @@ def infer(rgb):
 
             device = "cuda" if torch.cuda.is_available() else "cpu"
             options = {"revision": REVISION, "cache_dir": cache_dir()}
-            processor = AutoImageProcessor.from_pretrained(MODEL, use_fast=False, **options)
+            processor = AutoImageProcessor.from_pretrained(MODEL, **options)
             model = AutoModelForDepthEstimation.from_pretrained(MODEL, **options).to(device).eval()
             backend = (torch, processor, model, device)
         torch, processor, model, device = backend
@@ -58,10 +59,20 @@ def infer(rgb):
 
 
 def rgb_image(payload):
+    if not payload:
+        raise ValueError("Use a readable PNG, JPEG, WebP or TIFF image.")
     with Image.open(io.BytesIO(payload)) as source:
         if source.width * source.height > 80_000_000:
             raise ValueError("Use an image smaller than 80 megapixels.")
-        image = ImageOps.exif_transpose(source).convert("RGB")
+        transposed = ImageOps.exif_transpose(source)
+        if transposed.mode in {"I;16", "I;16B", "I;16L", "I", "F"}:
+            arr = np.asarray(transposed, dtype="float32")
+            finite = arr[np.isfinite(arr)]
+            low, high = np.percentile(finite, [1, 99]) if finite.size else (0.0, 1.0)
+            scaled = np.clip((np.where(np.isfinite(arr), arr, low) - low) * (255.0 / max(float(high - low), 1e-6)), 0, 255).astype("uint8")
+            image = Image.fromarray(scaled, mode="L").convert("RGB")
+        else:
+            image = transposed.convert("RGB")
         # Infer from the original aspect ratio. The working grid samples the entire image.
         width, height = image.size
         texture = image.copy()
@@ -79,7 +90,7 @@ def metric_window(rgb_bytes, coarse_bytes):
         with MemoryFile(rgb_bytes) as rgb_file, MemoryFile(coarse_bytes) as dsm_file:
             with rgb_file.open() as rgb, dsm_file.open() as dsm:
                 return read_window(rgb, dsm)
-    except RasterioIOError as error:
+    except (RasterioError, MemoryError) as error:
         raise ValueError("Metric mode requires an RGB GeoTIFF and a coarse DSM GeoTIFF.") from error
 
 

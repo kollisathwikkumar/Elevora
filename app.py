@@ -4,7 +4,9 @@ from dataclasses import dataclass, field
 import io
 import os
 from pathlib import Path
+import re
 from threading import Lock
+from urllib.parse import urlparse
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -28,6 +30,20 @@ sessions = OrderedDict()
 sessions_lock = Lock()
 PALETTE = np.array([[14, 29, 58], [28, 59, 95], [32, 103, 129], [49, 145, 150],
                     [128, 182, 156], [210, 214, 161], [250, 237, 187]], dtype=float)
+EXPORTABLE_VIEWS = frozenset({"rank", "base", "alternative", "coarse", "Bilinear",
+                              "Terrain only", "One gain", "Four gains · nominal", "ATPRK"})
+CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'sha256-ylCFcgb7+7TmAYl3Fvb/KKLYr2beZ3f+hKmKp8MzVg8='; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob: https://assets.21st.dev; "
+    "media-src 'self' https://assets.21st.dev; "
+    "font-src 'self'; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'self'"
+)
 
 
 @dataclass
@@ -63,9 +79,12 @@ class Scene:
                 BLOCK, constant_values=np.nan,
             )
             self.set_audit(self.fit.pairs[0], 2.)
-            self.scale = list(map(float, np.percentile(self.fit.base[32:-32, 32:-32], [1, 99])))
-            if self.scale[0] == self.scale[1]:
-                self.scale = [self.scale[0]-1, self.scale[1]+1]
+            core = self.fit.base[32:-32, 32:-32]
+            finite = core[np.isfinite(core)]
+            self.scale = list(map(float, np.percentile(finite, [1, 99]))) if finite.size else [0.0, 1.0]
+            if not np.isfinite(self.scale).all() or self.scale[0] >= self.scale[1]:
+                center = self.scale[0] if np.isfinite(self.scale[0]) else 0.0
+                self.scale = [center - 1.0, center + 1.0]
 
     def set_audit(self, pair, cap):
         self.pair = pair
@@ -113,11 +132,38 @@ def get_scene(sid):
         return sessions[sid]
 
 
+@app.before_request
+def verify_same_origin():
+    if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+        return None
+    sec_fetch = request.headers.get("Sec-Fetch-Site")
+    if sec_fetch and sec_fetch not in {"same-origin", "same-site", "none"}:
+        abort(403, "Cross-site requests are not allowed.")
+    origin = request.headers.get("Origin") or request.headers.get("Referer")
+    if origin:
+        parsed = urlparse(origin)
+        if parsed.scheme not in {"http", "https"} or parsed.netloc != request.host:
+            abort(403, "Cross-origin requests are not allowed.")
+    return None
+
+
+@app.after_request
+def add_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    response.headers.setdefault("Content-Security-Policy", CSP)
+    return response
+
+
 @app.errorhandler(ValueError)
+@app.errorhandler(np.linalg.LinAlgError)
 def bad_input(error):
     return jsonify(error=str(error)), 400
 
 
+@app.errorhandler(403)
 @app.errorhandler(404)
 @app.errorhandler(413)
 def http_error(error):
@@ -131,7 +177,7 @@ def index():
 
 @app.get("/api/health")
 def health():
-    return jsonify(application="elevation-studio", paper_grid=SIZE)
+    return jsonify(application="elevation-studio", name="elevora", paper_grid=SIZE)
 
 
 @app.post("/api/scene")
@@ -141,20 +187,25 @@ def upload():
     if not image or not image.filename:
         raise ValueError("Choose an aerial image first.")
     payload = image.read()
+    if not payload:
+        raise ValueError("The selected image file is empty.")
     coarse = None
     if coarse_file and coarse_file.filename:
-        rgb, coarse, geo, texture = metric_window(payload, coarse_file.read())
+        coarse_payload = coarse_file.read()
+        if not coarse_payload:
+            raise ValueError("The selected coarse DSM file is empty.")
+        rgb, coarse, geo, texture = metric_window(payload, coarse_payload)
         input_rgb = rgb
     else:
         try:
             input_rgb, (width, height), texture = rgb_image(payload)
-        except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError, MemoryError) as error:
             raise ValueError("Use a readable PNG, JPEG, WebP or TIFF image.") from error
         rgb = np.asarray(Image.fromarray(input_rgb).resize((SIZE, SIZE), Image.Resampling.LANCZOS))
         geo = {"width": 1., "depth": height/width, "metres": False, "crs": None}
     try:
         score = infer(input_rgb)
-    except (OSError, RuntimeError) as error:
+    except (OSError, RuntimeError, MemoryError) as error:
         app.logger.exception("Frozen inference failed")
         return jsonify(error="The frozen model could not run. Check the local server log and model cache."), 503
     return register(Scene(Path(image.filename).stem, rgb, score, geo, coarse, texture=texture))
@@ -265,7 +316,12 @@ def paint(scene, key):
     if key == "object-ground" and scene.objects is not None:
         import cv2
         mask = cv2.dilate(scene.object_mask, np.ones((5,5), dtype="uint8"))
-        filled = cv2.inpaint(scene.rgb, mask, 4, cv2.INPAINT_TELEA)
+        if not mask.any():
+            return scene.texture
+        try:
+            filled = cv2.inpaint(scene.rgb, mask, 4, cv2.INPAINT_TELEA)
+        except cv2.error:
+            return scene.texture
         photo = Image.fromarray(scene.texture).copy()
         photo.paste(Image.fromarray(filled).resize(photo.size, Image.Resampling.BILINEAR),
                     mask=Image.fromarray(mask*255).resize(photo.size, Image.Resampling.BILINEAR))
@@ -280,7 +336,8 @@ def paint(scene, key):
         abort(404, "This view is unavailable for the current scene.")
     grid = scene.views[key]
     if key == "difference":
-        high = max(float(np.percentile(np.abs(grid), 99)), .01)
+        finite_abs = np.abs(grid[np.isfinite(grid)])
+        high = max(float(np.percentile(finite_abs, 99)), .01) if finite_abs.size else .01
         scale = (-high, high)
         palette = np.array([[30, 58, 187], [233, 237, 238], [151, 48, 19]])
     else:
@@ -288,7 +345,8 @@ def paint(scene, key):
         scale = (0, 1) if relative else scene.scale
         palette = PALETTE
     valid = np.isfinite(grid)
-    values = np.clip((np.where(valid, grid, scale[0])-scale[0]) / (scale[1]-scale[0]), 0, 1)
+    span = max(float(scale[1] - scale[0]), 1e-12)
+    values = np.clip((np.where(valid, grid, scale[0])-scale[0]) / span, 0, 1)
     colors = np.stack([np.interp(values, np.linspace(0, 1, len(palette)), palette[:, i])
                        for i in range(3)], axis=-1).astype("uint8")
     colors[~valid] = [20, 28, 39]
@@ -347,11 +405,12 @@ def height(sid, key):
 def export_grid(sid, key):
     scene = get_scene(sid)
     with scene.lock:
-        if key not in scene.views or key in {"above-ground", "canopy-preview"}:
+        if key not in EXPORTABLE_VIEWS or key not in scene.views:
             abort(404, "That raster is unavailable.")
         encoded = geotiff(scene.views[key], scene.geo, relative=key == "rank")
+    safe_key = re.sub(r"[^A-Za-z0-9_-]+", "-", key).strip("-") or "raster"
     return send_file(io.BytesIO(encoded), mimetype="image/tiff", as_attachment=True,
-                     download_name=f"elevation-{key}.tif")
+                     download_name=f"elevation-{safe_key}.tif")
 
 
 @app.get("/api/scene/<sid>/audit.json")
@@ -407,5 +466,5 @@ def study_files():
 
 if __name__ == "__main__":
     port = int(os.environ.get("ELEVATION_STUDIO_PORT", "8765"))
-    print(f"Elevation Studio · http://127.0.0.1:{port}/", flush=True)
+    print(f"Elevora · http://127.0.0.1:{port}/", flush=True)
     serve(app, host="127.0.0.1", port=port, threads=4, max_request_body_size=app.config["MAX_CONTENT_LENGTH"])

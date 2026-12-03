@@ -1,3 +1,5 @@
+import { mountGlobe } from './globe.js';
+
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const labels = {
@@ -8,7 +10,7 @@ const labels = {
 };
 const maps = [$('#left-map'), $('#right-map')];
 const state = {scene:null, mode:'compare', pair:null, picking:false, cursor:[14,14],
-  layers:['base','alternative'], mesh:null, meshLayer:null, renderIndex:0, pending:false};
+  layers:['base','alternative'], mesh:null, meshLayer:null, meshAbort:null, renderIndex:0, pending:false};
 
 function message(node, value = '', isError = false) {
   node.textContent = value;
@@ -36,11 +38,205 @@ function replaceOptions(select, options, active) {
   if (options.some(([key]) => key === active)) select.value = active;
 }
 
+const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+const smoothstep = (edge0, edge1, x) => {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+function updateTopbar() {
+  const hero = $('#hero');
+  const band = $('#scroll-globe');
+  const light = hero.hidden;
+  const darkSolid = !hero.hidden && band && !band.hidden && band.getBoundingClientRect().top <= 72;
+  $('#topbar').classList.toggle('is-light', light);
+  $('#topbar').classList.toggle('is-dark-solid', darkSolid);
+}
+
+const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+let horizonRaf = 0;
+let horizonPhase = 0;
+
+function setHorizonActive(active) {
+  const bg = $('#horizon-bg');
+  const dome = $('#horizon-dome');
+  if (!bg || !dome) return;
+  cancelAnimationFrame(horizonRaf);
+  horizonRaf = 0;
+  if (!active) {
+    bg.classList.remove('is-entering');
+    bg.hidden = true;
+    return;
+  }
+  const wasHidden = bg.hidden;
+  bg.hidden = false;
+  if (wasHidden) {
+    bg.classList.remove('is-entering');
+    void bg.offsetWidth;
+  }
+  requestAnimationFrame(() => bg.classList.add('is-entering'));
+  if (reducedMotionQuery.matches) return;
+
+  const tick = () => {
+    horizonPhase += 0.016;
+    const breath = (Math.sin(horizonPhase) + 1) * 0.5;
+    const drift = Math.sin(horizonPhase * 0.65);
+    dome.style.setProperty('--hz-lift', `${(breath * 14).toFixed(2)}px`);
+    dome.style.setProperty('--hz-scale', (1 + breath * 0.008).toFixed(5));
+    dome.style.setProperty('--hz-breath', breath.toFixed(4));
+    dome.style.setProperty('--hz-x', `${(drift * 0.35).toFixed(3)}%`);
+    horizonRaf = requestAnimationFrame(tick);
+  };
+  horizonRaf = requestAnimationFrame(tick);
+}
+
 function changePage(page) {
+  const isLanding = page === 'landing';
+  $('#hero').hidden = !isLanding;
+  $('#scroll-globe').hidden = !isLanding;
   for (const name of ['workspace', 'research']) $(`#${name}`).hidden = name !== page;
   $$('[data-page]').forEach((item) => item.classList.toggle('nav-selected', item.dataset.page === page));
+  if (page !== 'workspace') state.meshAbort?.abort();
   state.mesh?.visible(page === 'workspace' && state.mode === 'mesh');
+  setHorizonActive(!isLanding);
+  window.scrollTo({top: 0, behavior: 'auto'});
+  updateTopbar();
+  updateScrollGlobe();
 }
+
+window.addEventListener('scroll', updateTopbar, {passive: true});
+window.addEventListener('resize', updateTopbar, {passive: true});
+updateTopbar();
+
+const GLOBE_POSITIONS = [
+  {top: 50, left: 75, scale: 1.4, opacity: 0.9},
+  {top: 25, left: 50, scale: 0.9, opacity: 0.85},
+  {top: 15, left: 90, scale: 2.0, opacity: 0.85},
+  {top: 50, left: 50, scale: 1.8, opacity: 0.35},
+];
+const sgSections = $$('.sg-section');
+const sgDotItems = $$('.sg-dot-item');
+const sgDots = $$('.sg-dot');
+const globe = mountGlobe($('#sg-globe-host'));
+let sgActiveIndex = -1;
+let sgLabelTimer = 0;
+let sgLastY = window.scrollY;
+let sgRaf = 0;
+
+function showActiveDotLabel(index) {
+  clearTimeout(sgLabelTimer);
+  sgDotItems.forEach((item, i) => item.classList.toggle('show-label', i === index));
+  sgLabelTimer = setTimeout(() => {
+    sgDotItems.forEach((item) => item.classList.remove('show-label'));
+  }, 1800);
+}
+
+function updateScrollGlobe() {
+  const hero = $('#hero');
+  const band = $('#scroll-globe');
+  const stage = $('#sg-globe-stage');
+  const host = $('#sg-globe-host');
+  const progressBar = $('#sg-progress');
+  const dotsWrap = $('#sg-dots');
+  if (!band || band.hidden) {
+    stage?.style.setProperty('--sg-stage-opacity', '0');
+    progressBar?.classList.remove('is-active');
+    dotsWrap?.classList.remove('is-active');
+    globe.setVisible(false);
+    return;
+  }
+
+  const vh = window.innerHeight || 1;
+  const heroH = Math.max(1, hero.offsetHeight || vh);
+  const heroP = clamp(window.scrollY / heroH, 0, 1);
+  hero.style.setProperty('--hero-p', heroP.toFixed(4));
+  hero.style.visibility = heroP >= 0.995 ? 'hidden' : 'visible';
+
+  const rect = band.getBoundingClientRect();
+  const enterFrac = (vh - rect.top) / vh;
+  const enter = smoothstep(0.14, 0.72, enterFrac);
+  const exit = smoothstep(0.12, 0.52, rect.bottom / vh);
+  const stageOpacity = enter * exit;
+  const active = stageOpacity > 0.02;
+  const uiActive = rect.top <= 100 && rect.bottom > vh * 0.45;
+
+  stage.style.setProperty('--sg-stage-opacity', stageOpacity.toFixed(4));
+  host.style.setProperty('--sg-enter-scale', (0.88 + 0.12 * enter).toFixed(4));
+  host.style.setProperty('--sg-enter-y', `${((1 - enter) * 32).toFixed(2)}px`);
+  progressBar.classList.toggle('is-active', uiActive);
+  dotsWrap.classList.toggle('is-active', uiActive);
+  globe.setVisible(active);
+
+  const scrollable = Math.max(1, band.offsetHeight - vh);
+  const progress = clamp(-rect.top / scrollable, 0, 1);
+  $('#sg-progress-fill').style.transform = `scaleX(${progress})`;
+
+  const center = vh / 2;
+  let nearest = 0;
+  let minDist = Infinity;
+  sgSections.forEach((sec, idx) => {
+    const sRect = sec.getBoundingClientRect();
+    const secCenter = sRect.top + sRect.height / 2;
+    const secP = clamp((secCenter - center) / vh, -1, 1);
+    sec.style.setProperty('--sec-p', secP.toFixed(4));
+    const dist = Math.abs(secCenter - center);
+    if (dist < minDist) {
+      minDist = dist;
+      nearest = idx;
+    }
+  });
+
+  const pos = GLOBE_POSITIONS[nearest];
+  const mover = $('#sg-globe-mover');
+  mover.style.transform = `translate3d(${pos.left}vw, ${pos.top}vh, 0) translate3d(-50%, -50%, 0) scale3d(${pos.scale}, ${pos.scale}, 1)`;
+  mover.style.opacity = String(pos.opacity);
+
+  if (nearest !== sgActiveIndex) {
+    sgActiveIndex = nearest;
+    sgDots.forEach((dot, i) => dot.classList.toggle('is-active', i === nearest));
+    if (uiActive) showActiveDotLabel(nearest);
+  }
+}
+
+window.addEventListener('scroll', () => {
+  const dy = window.scrollY - sgLastY;
+  sgLastY = window.scrollY;
+  globe.nudge(dy);
+  if (!sgRaf) {
+    sgRaf = requestAnimationFrame(() => {
+      updateScrollGlobe();
+      sgRaf = 0;
+    });
+  }
+}, {passive: true});
+window.addEventListener('resize', updateScrollGlobe, {passive: true});
+
+const revealObserver = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (entry.isIntersecting) entry.target.classList.add('is-revealed');
+  }
+}, {threshold: 0.08, rootMargin: '0px 0px -4% 0px'});
+sgSections.forEach((sec) => revealObserver.observe(sec));
+
+sgDots.forEach((dot) => {
+  dot.addEventListener('click', () => {
+    const idx = Number(dot.dataset.sgTarget);
+    sgSections[idx]?.scrollIntoView({behavior: 'smooth', block: 'center'});
+  });
+});
+
+$$('[data-sg-action]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const target = btn.dataset.sgAction;
+    if (target === 'research') changePage('research');
+    else {
+      changePage('workspace');
+      $('#import-panel').hidden = false;
+    }
+  });
+});
+
+updateScrollGlobe();
 
 function newScene(scene) {
   state.scene = scene;
@@ -193,6 +389,7 @@ function renderViewer() {
     renderMesh();
     return;
   }
+  state.meshAbort?.abort();
   const rasterOptions = [...new Set(['rgb', ...scene.views.filter(key => key !== 'above-ground'), ...(scene.metric ? ['alternative'] : []),
     ...(scene.canopy ? ['canopy-mask'] : [])])]
     .map(key => [key, labels[key] || key]);
@@ -234,6 +431,9 @@ function renderViewer() {
 }
 
 async function renderMesh() {
+  state.meshAbort?.abort();
+  const abort = new AbortController();
+  state.meshAbort = abort;
   const serial = ++state.renderIndex;
   const key = state.meshLayer;
   const host = $('#mesh-view');
@@ -270,7 +470,7 @@ async function renderMesh() {
       state.mesh = new TerrainView(host);
     }
     if (modeled) {
-      const data = await api(sceneUrl() + '/objects');
+      const data = await api(sceneUrl() + '/objects', {signal: abort.signal});
       if (!current()) return;
       if (data.trees.length || data.buildings.length) {
         await state.mesh.setObjects(data,state.scene.geo,url('image','texture'),url('image','object-ground'),
@@ -283,8 +483,8 @@ async function renderMesh() {
       $('#mesh-texture').hidden = false;
     }
     const [response, vegetation] = await Promise.all([
-      fetch(url('height', key) + '&detail=native'),
-      separateCrowns ? fetch(sceneUrl() + '/foliage') : null,
+      fetch(url('height', key) + '&detail=native', {signal: abort.signal}),
+      separateCrowns ? fetch(sceneUrl() + '/foliage', {signal: abort.signal}) : null,
     ]);
     if (!response.ok) {
       const info = await response.json().catch(() => ({}));
@@ -308,6 +508,7 @@ async function renderMesh() {
         ' · no elevated woody canopy detected';
     }
   } catch (error) {
+    if (error.name === 'AbortError') return;
     if (current()) {
       host.hidden = true;
       message(datum, `3D viewer: ${error.message}`, true);
@@ -382,6 +583,10 @@ function choosePoint(point) {
   drawSelections();
 }
 
+$('#brand-home').addEventListener('click', event => {
+  event.preventDefault();
+  changePage('landing');
+});
 $$('[data-page]').forEach(button => button.addEventListener('click', () => changePage(button.dataset.page)));
 $$('.segmented button').forEach(button => button.addEventListener('click', () => {
   state.mode = button.dataset.mode;
@@ -479,7 +684,6 @@ const dropZone = $('#image-drop');
 $('#open-import').addEventListener('click', () => {
   changePage('workspace');
   $('#import-panel').hidden = false;
-  $('#import-panel').scrollIntoView({block:'nearest'});
   imageInput.focus();
 });
 

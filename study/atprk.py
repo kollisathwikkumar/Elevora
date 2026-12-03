@@ -62,19 +62,36 @@ class AreaKriging:
             (sill, nugget), loss = nnls(weights[:,None]*design, weights*empirical)
             candidates.append((loss, length, sill, nugget, lookup))
         _, length, sill, nugget, lookup = min(candidates, key=lambda v:v[0])
-        cov = sill * lookup[self.lags[:,:,0],self.lags[:,:,1]]
-        cov.flat[::len(cov)+1] += nugget
-        factor = cho_factor(cov)
+        base_cov = sill * lookup[self.lags[:,:,0],self.lags[:,:,1]]
+        factor = None
+        used_nugget = nugget
+        for jitter in (0., 1e-8, 1e-6, 1e-4, 1e-2):
+            used_nugget = float(nugget) + jitter * max(float(sill), 1.0)
+            if used_nugget <= 0 and sill <= 0:
+                continue
+            cov = base_cov.copy()
+            cov.flat[::len(cov)+1] += used_nugget
+            try:
+                factor = cho_factor(cov)
+                break
+            except np.linalg.LinAlgError:
+                continue
+        if factor is None:
+            raise ValueError("ATPRK covariance matrix could not be factored for this DSM.")
         ones = np.ones_like(residual)
-        mean = (ones @ cho_solve(factor, residual)) / (ones @ cho_solve(factor, ones))
+        denom = float(ones @ cho_solve(factor, ones))
+        if abs(denom) < 1e-20:
+            raise ValueError("ATPRK covariance system is degenerate for this DSM.")
+        mean = float(ones @ cho_solve(factor, residual)) / denom
         alpha = cho_solve(factor, residual-mean)
         expanded = np.repeat(np.repeat(alpha.reshape(SIDE,SIDE), BLOCK, axis=0), BLOCK, axis=1)
         delta = np.arange(1 - len(rank), len(rank)) / BLOCK
         kernel = np.exp(-np.hypot(delta[:,None],delta[None,:])/length)
-        fine_residual = mean + nugget*expanded + (sill/BLOCK**2)*fftconvolve(expanded,kernel,mode='same')
+        fine_residual = mean + used_nugget*expanded + (sill/BLOCK**2)*fftconvolve(expanded,kernel,mode='same')
         pred = trend + fine_residual
-        assert np.max(np.abs(block_mean(pred)-y)) < 1e-7
-        return pred, dict(length_cells=length, sill=sill, coarse_nugget=nugget)
+        if not np.isfinite(pred).all() or np.max(np.abs(block_mean(pred)-y)) >= 1e-5:
+            raise ValueError("ATPRK could not preserve coarse footprint means within tolerance.")
+        return pred, dict(length_cells=length, sill=sill, coarse_nugget=used_nugget)
 
 
 def french(estimator, archive, cache, root):

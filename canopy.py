@@ -44,12 +44,11 @@ def segment(rgb):
     with LOCK:
         if BACKEND is None:
             import torch
-            from transformers import SegformerConfig, SegformerForSemanticSegmentation
+            from transformers import SegformerForSemanticSegmentation
 
-            config = SegformerConfig.from_json_file(str(checkpoint_file("config.json")))
-            model = SegformerForSemanticSegmentation(config)
-            weights = torch.load(checkpoint_file("pytorch_model.bin"), map_location="cpu", weights_only=True)
-            model.load_state_dict(weights)
+            config_path = checkpoint_file("config.json")
+            checkpoint_file("pytorch_model.bin")
+            model = SegformerForSemanticSegmentation.from_pretrained(str(config_path.parent), local_files_only=True)
             device = "cuda" if torch.cuda.is_available() else "cpu"
             BACKEND = torch, model.eval().to(device), device
         torch, model, device = BACKEND

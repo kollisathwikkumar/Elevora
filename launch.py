@@ -23,11 +23,21 @@ def online():
         return False
 
 
+def default_hf_home():
+    if "HF_HOME" in os.environ:
+        return os.environ["HF_HOME"]
+    user_cache = Path.home() / ".cache" / "huggingface"
+    if not DRIVE_D.exists() and user_cache.exists():
+        return str(user_cache)
+    return str(CACHE / "huggingface")
+
+
 def main():
     if not online():
         logs = CACHE / "server"
         logs.mkdir(parents=True, exist_ok=True)
-        env = {**os.environ, "HF_HOME": str(CACHE / "huggingface"),
+        env = {**os.environ, "HF_HOME": default_hf_home(),
+               "HF_HUB_DISABLE_XET": os.environ.get("HF_HUB_DISABLE_XET", "1"),
                "OPENBLAS_NUM_THREADS": "1", "ELEVATION_STUDIO_PORT": "8765"}
         with (logs / "stdout.log").open("ab") as stdout, (logs / "stderr.log").open("ab") as stderr:
             process = subprocess.Popen([sys.executable, "app.py"], cwd=ROOT, env=env, stdout=stdout,
@@ -35,7 +45,7 @@ def main():
         deadline = time.monotonic() + 15
         while not online():
             if process.poll() is not None or time.monotonic() > deadline:
-                print(f"Elevation Studio could not start. See {logs / 'stderr.log'}.")
+                print(f"Elevora could not start. See {logs / 'stderr.log'}.")
                 print("Install dependencies with: python -m pip install -r requirements.txt")
                 return 1
             time.sleep(.3)

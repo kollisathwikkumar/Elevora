@@ -1,6 +1,7 @@
 """Interactive entry points for the paper's footprint solver and controls."""
 from pathlib import Path
 import sys
+from threading import Lock
 
 import numpy as np
 from scipy.ndimage import map_coordinates
@@ -111,10 +112,12 @@ class MetricFit:
 
 
 _kriging = None
+_kriging_lock = Lock()
 
 
 def kriging():
     global _kriging
-    if _kriging is None:
-        _kriging = AreaKriging()
-    return _kriging
+    with _kriging_lock:
+        if _kriging is None:
+            _kriging = AreaKriging()
+        return _kriging
