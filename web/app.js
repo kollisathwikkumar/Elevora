@@ -1,4 +1,6 @@
 import { mountGlobe } from './globe.js';
+import { mountGeneratingOrb } from './generating-orb.js';
+import { mountAnimatedFooter } from './animated-footer.js';
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -18,7 +20,19 @@ function message(node, value = '', isError = false) {
 }
 
 async function api(path, options) {
-  const response = await fetch(path, options);
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch (error) {
+    if (error?.name === 'TypeError') {
+      throw new Error(
+        location.protocol === 'file:'
+          ? 'Open Elevora through the local server URL rather than a file:// path.'
+          : 'Could not reach the Elevora server. Check that the local server is running and retry.'
+      );
+    }
+    throw error;
+  }
   if (response.ok) return response.json();
   const info = await response.json().catch(() => ({}));
   throw new Error(info.error || `Request failed (${response.status}).`);
@@ -94,11 +108,13 @@ function changePage(page) {
   const isLanding = page === 'landing';
   $('#hero').hidden = !isLanding;
   $('#scroll-globe').hidden = !isLanding;
+  if (landingFooter) landingFooter.hidden = !isLanding;
   for (const name of ['workspace', 'research']) $(`#${name}`).hidden = name !== page;
   $$('[data-page]').forEach((item) => item.classList.toggle('nav-selected', item.dataset.page === page));
   if (page !== 'workspace') state.meshAbort?.abort();
   state.mesh?.visible(page === 'workspace' && state.mode === 'mesh');
   setHorizonActive(!isLanding);
+  footerWave?.sync();
   window.scrollTo({top: 0, behavior: 'auto'});
   updateTopbar();
   updateScrollGlobe();
@@ -117,6 +133,8 @@ const GLOBE_POSITIONS = [
 const sgSections = $$('.sg-section');
 const sgDotItems = $$('.sg-dot-item');
 const sgDots = $$('.sg-dot');
+const landingFooter = $('#landing-footer');
+const footerWave = landingFooter ? mountAnimatedFooter(landingFooter, {barCount: 23}) : null;
 const globe = mountGlobe($('#sg-globe-host'));
 let sgActiveIndex = -1;
 let sgLabelTimer = 0;
@@ -236,12 +254,39 @@ $$('[data-sg-action]').forEach((btn) => {
   });
 });
 
+$$('[data-footer-page]').forEach((link) => {
+  link.addEventListener('click', (event) => {
+    event.preventDefault();
+    const target = link.dataset.footerPage;
+    changePage(target);
+    if (target === 'workspace' && !state.scene) $('#import-panel').hidden = false;
+  });
+});
+
+$$('[data-footer-section]').forEach((link) => {
+  link.addEventListener('click', (event) => {
+    event.preventDefault();
+    const idx = Number(link.dataset.footerSection);
+    sgSections[idx]?.scrollIntoView({
+      behavior: reducedMotionQuery.matches ? 'auto' : 'smooth',
+      block: 'center',
+    });
+  });
+});
+
 updateScrollGlobe();
 
 function newScene(scene) {
   state.scene = scene;
   $('#import-panel').hidden = true;
-  $('#scene-results').hidden = false;
+  const results = $('#scene-results');
+  results.hidden = false;
+  results.classList.remove('is-reconstructing', 'is-entering');
+  void results.offsetWidth;
+  if (!reducedMotionQuery.matches) {
+    results.classList.add('is-entering');
+    results.addEventListener('animationend', () => results.classList.remove('is-entering'), {once: true});
+  }
   state.pair = scene.audit?.pair || null;
   state.mode = 'compare';
   state.layers = scene.metric ? ['base','alternative'] : ['rgb','rank'];
@@ -252,7 +297,7 @@ function newScene(scene) {
   $('#control-results').replaceChildren();
   render();
   changePage('workspace');
-  $('#scene-title').focus();
+  $('#scene-title').focus({preventScroll: true});
 }
 
 function render() {
@@ -681,10 +726,123 @@ $('#canopy').addEventListener('click', () => {
 
 const imageInput = $('#import-form [name=image]');
 const dropZone = $('#image-drop');
+const reconstructOrb = mountGeneratingOrb($('#reconstruct-orb'), {
+  size: 240,
+  depth: 1.0,
+  speed: 2.0,
+  duration: 2000,
+  stagger: 100,
+  pop: 1.15,
+  restOpacity: 0.4,
+  textSize: 1.2,
+  tracking: 0,
+  text: 'Generating',
+  showText: true,
+  highlightColor: '#ffffff',
+  haloColor: '#a8eff2',
+  coreColor: '#206781',
+  haloColorAlt: '#ffca77',
+  coreColorAlt: '#163a59',
+  textColor: '#ffffff',
+  playback: 'pause',
+});
+
+const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+const motionMs = (ms) => reducedMotionQuery.matches ? 0 : ms;
+const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+async function startReconstructionAnimation() {
+  const panel = $('#import-panel');
+  const importView = $('#import-view');
+  const stage = $('#reconstruct-stage');
+  const results = $('#scene-results');
+
+  if (!results.hidden) results.classList.add('is-reconstructing');
+  importView.classList.remove('is-returning');
+  importView.classList.add('is-leaving');
+  panel.classList.remove('is-exiting');
+  panel.classList.add('is-generating');
+
+  await wait(motionMs(220));
+
+  importView.hidden = true;
+  importView.classList.remove('is-leaving');
+
+  stage.classList.remove('is-exiting', 'is-completing', 'is-active');
+  stage.hidden = false;
+
+  reconstructOrb.setText('Generating');
+  reconstructOrb.setPlayback('play');
+
+  if (reducedMotionQuery.matches) {
+    reconstructOrb.setPhase('active');
+    stage.classList.add('is-active');
+    return;
+  }
+
+  reconstructOrb.setPhase('entering');
+  await nextFrame();
+  stage.classList.add('is-active');
+  reconstructOrb.setPhase('active');
+}
+
+async function finishReconstructionAnimation() {
+  const panel = $('#import-panel');
+  const importView = $('#import-view');
+  const stage = $('#reconstruct-stage');
+
+  stage.classList.add('is-completing');
+  reconstructOrb.setPhase('completing');
+  reconstructOrb.setText('Scene ready');
+
+  await wait(motionMs(560));
+
+  stage.classList.add('is-exiting');
+  stage.classList.remove('is-active');
+  reconstructOrb.setPhase('exiting');
+  panel.classList.add('is-exiting');
+
+  await wait(motionMs(340));
+
+  reconstructOrb.setPlayback('pause');
+  reconstructOrb.setPhase('idle');
+  stage.hidden = true;
+  stage.classList.remove('is-completing', 'is-exiting', 'is-active');
+  panel.hidden = true;
+  panel.classList.remove('is-generating', 'is-exiting');
+  importView.hidden = false;
+  $('#scene-results').classList.remove('is-reconstructing');
+}
+
+async function abortReconstructionAnimation() {
+  const panel = $('#import-panel');
+  const importView = $('#import-view');
+  const stage = $('#reconstruct-stage');
+
+  stage.classList.add('is-exiting');
+  stage.classList.remove('is-active');
+  reconstructOrb.setPhase('exiting');
+  panel.classList.remove('is-generating');
+
+  await wait(motionMs(240));
+
+  reconstructOrb.setPlayback('pause');
+  reconstructOrb.setPhase('idle');
+  stage.hidden = true;
+  stage.classList.remove('is-exiting', 'is-completing', 'is-active');
+  importView.hidden = false;
+  importView.classList.add('is-returning');
+  $('#scene-results').classList.remove('is-reconstructing');
+}
+
 $('#open-import').addEventListener('click', () => {
   changePage('workspace');
   $('#import-panel').hidden = false;
-  imageInput.focus();
+  if (!state.pending) {
+    $('#import-view').hidden = false;
+    $('#reconstruct-stage').hidden = true;
+    imageInput.focus();
+  }
 });
 
 function showSelectedImage() {
@@ -720,16 +878,28 @@ $('#import-form').addEventListener('submit', async event => {
   if (state.pending) return;
   const form = event.currentTarget;
   const body = new FormData(form);
+  const startedAt = performance.now();
+
   message($('#status'));
+  message($('#import-status'));
   setPending(true);
   text('#import-button', 'Reconstructing…');
-  message($('#import-status'), 'Processing your image. The first reconstruction can take longer while the depth model loads.');
+
+  const enterPromise = startReconstructionAnimation();
   try {
-    newScene(await api('/api/scene', {method:'POST', body, signal:AbortSignal.timeout(120000)}));
+    const scene = await api('/api/scene', {method:'POST', body, signal:AbortSignal.timeout(120000)});
+    await enterPromise;
+    const minVisible = motionMs(850);
+    const elapsed = performance.now() - startedAt;
+    if (elapsed < minVisible) await wait(minVisible - elapsed);
+    await finishReconstructionAnimation();
+    newScene(scene);
     form.reset();
     form.querySelector('details').open = false;
     showSelectedImage();
   } catch (error) {
+    await enterPromise;
+    await abortReconstructionAnimation();
     const detail = error.name === 'TimeoutError' ? 'Reconstruction took more than two minutes. You can retry with the selected image.' : error.message;
     message($('#import-status'), detail, true);
   } finally {

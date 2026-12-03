@@ -129,6 +129,37 @@
     </article>
   </section>
 
+  <footer class="elevora-footer" id="landing-footer" aria-label="Overview footer">
+    <div class="footer-inner">
+      <div class="footer-col">
+        <ul class="footer-links">
+          <li><a href="#workspace" data-footer-page="workspace">Workspace</a></li>
+          <li><a href="#research" data-footer-page="research">Study results</a></li>
+          <li><a href="/api/paper" target="_blank" rel="noopener">Read the paper ↗</a></li>
+          <li><a href="/api/study-files">Source &amp; results ↓</a></li>
+        </ul>
+        <p class="footer-copyright">
+          <img class="footer-brand-mark" src="/web/assets/elevora-logo-light.png" alt="" aria-hidden="true">
+          <span>Elevora 2026. All Rights Reserved.</span>
+        </p>
+      </div>
+      <div class="footer-col footer-col--right">
+        <ul class="footer-links footer-links--right">
+          <li><a href="#sg-sec-0" data-footer-section="0">Overview</a></li>
+          <li><a href="#sg-sec-1" data-footer-section="1">The problem</a></li>
+          <li><a href="#sg-sec-2" data-footer-section="2">Audit method</a></li>
+          <li><a href="#sg-sec-3" data-footer-section="3">Feasibility</a></li>
+        </ul>
+        <div class="footer-top-wrap">
+          <button type="button" id="footer-top" class="footer-top-btn">Back to top ↑</button>
+        </div>
+      </div>
+    </div>
+    <div id="waveContainer" class="footer-wave-container" aria-hidden="true">
+      <div id="waveBars" class="footer-wave-bars"></div>
+    </div>
+  </footer>
+
   <div class="horizon-bg" id="horizon-bg" hidden aria-hidden="true">
     <div class="horizon-sky"></div>
     <div class="horizon-dome" id="horizon-dome"></div>
@@ -137,23 +168,28 @@
   <main id="workspace" hidden>
     <div id="status" role="status" aria-live="polite"></div>
     <section class="upload-card card" id="import-panel" aria-labelledby="import-heading">
-      <h2 id="import-heading" class="upload-heading">Import aerial imagery</h2>
-      <form id="import-form">
-        <label class="drop-zone" id="image-drop">
-          <strong>Drop an aerial image here</strong>
-          <span class="button dark" aria-hidden="true">Select image</span>
-          <input name="image" type="file" accept=".png,.jpg,.jpeg,.webp,.tif,.tiff" required aria-label="Select aerial image" aria-describedby="image-formats">
-          <span id="image-formats">PNG, JPEG, WebP or TIFF</span>
-        </label>
-        <p id="selected-image" role="status"></p>
-        <details class="import-options">
-          <summary>Add a coarse DSM for metric elevation</summary>
-          <label class="file"><strong>Coarse DSM</strong><span>Single-band elevation GeoTIFF, in metres</span><input name="coarse" type="file" accept=".tif,.tiff"></label>
-          <p class="description">Use north-up GeoTIFFs with the same projected metre CRS and at least 16 × 16 overlapping coarse cells.</p>
-        </details>
-        <p id="import-status" role="status" aria-live="polite"></p>
-        <button class="button primary full" type="submit" id="import-button">Reconstruct scene</button>
-      </form>
+      <div id="import-view" class="import-view">
+        <h2 id="import-heading" class="upload-heading">Import aerial imagery</h2>
+        <form id="import-form">
+          <label class="drop-zone" id="image-drop">
+            <strong>Drop an aerial image here</strong>
+            <span class="button dark" aria-hidden="true">Select image</span>
+            <input name="image" type="file" accept=".png,.jpg,.jpeg,.webp,.tif,.tiff" required aria-label="Select aerial image" aria-describedby="image-formats">
+            <span id="image-formats">PNG, JPEG, WebP or TIFF</span>
+          </label>
+          <p id="selected-image" role="status"></p>
+          <details class="import-options">
+            <summary>Add a coarse DSM for metric elevation</summary>
+            <label class="file"><strong>Coarse DSM</strong><span>Single-band elevation GeoTIFF, in metres</span><input name="coarse" type="file" accept=".tif,.tiff"></label>
+            <p class="description">Use north-up GeoTIFFs with the same projected metre CRS and at least 16 × 16 overlapping coarse cells.</p>
+          </details>
+          <p id="import-status" role="status" aria-live="polite"></p>
+          <button class="button primary full" type="submit" id="import-button">Reconstruct scene</button>
+        </form>
+      </div>
+      <div id="reconstruct-stage" class="reconstruct-stage" hidden aria-live="polite">
+        <div id="reconstruct-orb" class="reconstruct-orb-host"></div>
+      </div>
     </section>
     <div id="scene-results" hidden>
     <section class="heading">
