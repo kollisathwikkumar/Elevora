@@ -1,6 +1,8 @@
-import { mountGlobe } from './globe.js';
-import { mountGeneratingOrb } from './generating-orb.js';
-import { mountAnimatedFooter } from './animated-footer.js';
+import { mountComparison, onMapTap } from './compare.js';
+import { closeSiteMenu } from './atlas-navigation.js';
+import { bindImagePicker, uploadScene } from './image-import.js';
+import { resetConsole, showPointTools, showSceneStats, updatePointSample } from './scene-console.js';
+import { setStudioRaster, updateViewerStudio } from './viewer-studio.js';
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -8,10 +10,12 @@ const labels = {
   rgb: 'Orthophoto', rank: 'Depth rank', base: 'Reconstruction', alternative: 'Alternative surface',
   difference: 'Alternative − reconstruction', coarse: 'Coarse footprints',
   'canopy-preview': 'Canopy-reduced preview', 'canopy-mask': 'Detected canopy',
-  'above-ground': 'Above local ground',
+  'above-ground': 'Above local ground', 'roof-outlines': 'Building outlines',
 };
 const maps = [$('#left-map'), $('#right-map')];
+const comparison = mountComparison($('#maps'), $('#compare-tools'), $('#wipe-track'));
 const state = {scene:null, mode:'compare', pair:null, picking:false, cursor:[14,14],
+  probing:false, point:null, pointRequest:0,
   layers:['base','alternative'], mesh:null, meshLayer:null, meshAbort:null, renderIndex:0, pending:false};
 
 function message(node, value = '', isError = false) {
@@ -43,6 +47,7 @@ const sceneUrl = () => `/api/scene/${state.scene.id}`;
 const formatted = (value, digits = 2) => Number.isFinite(value) ? value.toFixed(digits) : '—';
 const metres = (value) => Number.isFinite(value) ? `${formatted(value)} m` : '—';
 const residual = (value) => Number.isFinite(value) ? `${value.toExponential(2)} m` : '—';
+const dimensions = (size) => size ? `${size.join(' × ')} px` : '—';
 const percent = (value) => `${formatted(value*100,1)}%`;
 const pairSame = (first, second) => JSON.stringify(first) === JSON.stringify(second);
 const text = (id, value) => { $(id).textContent = value; };
@@ -53,195 +58,66 @@ function replaceOptions(select, options, active) {
 }
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
-const smoothstep = (edge0, edge1, x) => {
-  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
-};
-
-function updateTopbar() {
-  const hero = $('#hero');
-  const band = $('#scroll-globe');
-  const light = hero.hidden;
-  const darkSolid = !hero.hidden && band && !band.hidden && band.getBoundingClientRect().top <= 72;
-  $('#topbar').classList.toggle('is-light', light);
-  $('#topbar').classList.toggle('is-dark-solid', darkSolid);
-}
 
 const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-let horizonRaf = 0;
-let horizonPhase = 0;
+let pageEntrance;
+function revealPage(page) {
+  pageEntrance?.revert();
+  if (!window.gsap || reducedMotionQuery.matches) return;
+  const targets = page === 'landing' ? ['.hero-copy', '.relief-figure'] :
+    page === 'research' ? ['#research .heading', '#research .research-grid'] :
+    [$('#scene-results').hidden ? '#import-heading' : '#scene-results .heading'];
+  pageEntrance = window.gsap.from(targets, {y: 4, opacity: 0, duration: .22, stagger: .04,
+    ease: 'power2.out', clearProps: 'transform,opacity'});
+}
+reducedMotionQuery.addEventListener('change', () => { if (reducedMotionQuery.matches) pageEntrance?.revert(); });
+let reliefStarted = false;
 
-function setHorizonActive(active) {
-  const bg = $('#horizon-bg');
-  const dome = $('#horizon-dome');
-  if (!bg || !dome) return;
-  cancelAnimationFrame(horizonRaf);
-  horizonRaf = 0;
-  if (!active) {
-    bg.classList.remove('is-entering');
-    bg.hidden = true;
-    return;
-  }
-  const wasHidden = bg.hidden;
-  bg.hidden = false;
-  if (wasHidden) {
-    bg.classList.remove('is-entering');
-    void bg.offsetWidth;
-  }
-  requestAnimationFrame(() => bg.classList.add('is-entering'));
-  if (reducedMotionQuery.matches) return;
-
-  const tick = () => {
-    horizonPhase += 0.016;
-    const breath = (Math.sin(horizonPhase) + 1) * 0.5;
-    const drift = Math.sin(horizonPhase * 0.65);
-    dome.style.setProperty('--hz-lift', `${(breath * 14).toFixed(2)}px`);
-    dome.style.setProperty('--hz-scale', (1 + breath * 0.008).toFixed(5));
-    dome.style.setProperty('--hz-breath', breath.toFixed(4));
-    dome.style.setProperty('--hz-x', `${(drift * 0.35).toFixed(3)}%`);
-    horizonRaf = requestAnimationFrame(tick);
-  };
-  horizonRaf = requestAnimationFrame(tick);
+function loadOverviewSurface() {
+  if (reliefStarted) return;
+  reliefStarted = true;
+  import('./study-relief.js').then(module => module.mountStudyRelief()).catch(() => {
+    reliefStarted = false;
+  });
 }
 
-function changePage(page) {
+function changePage(page, record = true) {
   const isLanding = page === 'landing';
+  const mobileNavFocus = $('#site-menu').getAttribute('aria-expanded') === 'true' && $('#section-navigation').contains(document.activeElement);
+  closeSiteMenu();
+  if (isLanding) loadOverviewSurface();
   $('#hero').hidden = !isLanding;
   $('#scroll-globe').hidden = !isLanding;
   if (landingFooter) landingFooter.hidden = !isLanding;
   for (const name of ['workspace', 'research']) $(`#${name}`).hidden = name !== page;
-  $$('[data-page]').forEach((item) => item.classList.toggle('nav-selected', item.dataset.page === page));
-  if (page !== 'workspace') state.meshAbort?.abort();
-  state.mesh?.visible(page === 'workspace' && state.mode === 'mesh');
-  setHorizonActive(!isLanding);
-  footerWave?.sync();
-  window.scrollTo({top: 0, behavior: 'auto'});
-  updateTopbar();
-  updateScrollGlobe();
+  document.body.dataset.page = page;
+  if (record && history.state?.elevoraPage !== page) {
+    const hash = isLanding ? location.pathname + location.search : '#' + page;
+    history.pushState({elevoraPage:page}, '', hash);
+  }
+  for (const item of $$('#section-navigation [data-page]')) {
+    const selected = item.dataset.page === page;
+    item.classList.toggle('nav-selected', selected);
+    if (selected) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  }
+  if (mobileNavFocus) $('#site-menu').focus({preventScroll:true});
+  else if (document.activeElement?.closest('[hidden]')) {
+    const active = $('#section-navigation [aria-current="page"]');
+    (active?.offsetWidth ? active : $('#site-menu')).focus({preventScroll:true});
+  }
+  revealPage(page);
+  const activeMesh = page === 'workspace' && !$('#scene-results').hidden && state.mode === 'mesh';
+  if (!activeMesh && state.meshAbort) {
+    state.meshNeedsRefresh = state.mode === 'mesh';
+    state.meshAbort.abort();
+  }
+  state.mesh?.visible(activeMesh);
+  if (activeMesh && state.meshNeedsRefresh) renderMesh();
+  window.scrollTo({top: 0, behavior: 'instant'});
 }
 
-window.addEventListener('scroll', updateTopbar, {passive: true});
-window.addEventListener('resize', updateTopbar, {passive: true});
-updateTopbar();
-
-const GLOBE_POSITIONS = [
-  {top: 50, left: 75, scale: 1.4, opacity: 0.9},
-  {top: 25, left: 50, scale: 0.9, opacity: 0.85},
-  {top: 15, left: 90, scale: 2.0, opacity: 0.85},
-  {top: 50, left: 50, scale: 1.8, opacity: 0.35},
-];
-const sgSections = $$('.sg-section');
-const sgDotItems = $$('.sg-dot-item');
-const sgDots = $$('.sg-dot');
 const landingFooter = $('#landing-footer');
-const footerWave = landingFooter ? mountAnimatedFooter(landingFooter, {barCount: 23}) : null;
-const globe = mountGlobe($('#sg-globe-host'));
-let sgActiveIndex = -1;
-let sgLabelTimer = 0;
-let sgLastY = window.scrollY;
-let sgRaf = 0;
-
-function showActiveDotLabel(index) {
-  clearTimeout(sgLabelTimer);
-  sgDotItems.forEach((item, i) => item.classList.toggle('show-label', i === index));
-  sgLabelTimer = setTimeout(() => {
-    sgDotItems.forEach((item) => item.classList.remove('show-label'));
-  }, 1800);
-}
-
-function updateScrollGlobe() {
-  const hero = $('#hero');
-  const band = $('#scroll-globe');
-  const stage = $('#sg-globe-stage');
-  const host = $('#sg-globe-host');
-  const progressBar = $('#sg-progress');
-  const dotsWrap = $('#sg-dots');
-  if (!band || band.hidden) {
-    stage?.style.setProperty('--sg-stage-opacity', '0');
-    progressBar?.classList.remove('is-active');
-    dotsWrap?.classList.remove('is-active');
-    globe.setVisible(false);
-    return;
-  }
-
-  const vh = window.innerHeight || 1;
-  const heroH = Math.max(1, hero.offsetHeight || vh);
-  const heroP = clamp(window.scrollY / heroH, 0, 1);
-  hero.style.setProperty('--hero-p', heroP.toFixed(4));
-  hero.style.visibility = heroP >= 0.995 ? 'hidden' : 'visible';
-
-  const rect = band.getBoundingClientRect();
-  const enterFrac = (vh - rect.top) / vh;
-  const enter = smoothstep(0.14, 0.72, enterFrac);
-  const exit = smoothstep(0.12, 0.52, rect.bottom / vh);
-  const stageOpacity = enter * exit;
-  const active = stageOpacity > 0.02;
-  const uiActive = rect.top <= 100 && rect.bottom > vh * 0.45;
-
-  stage.style.setProperty('--sg-stage-opacity', stageOpacity.toFixed(4));
-  host.style.setProperty('--sg-enter-scale', (0.88 + 0.12 * enter).toFixed(4));
-  host.style.setProperty('--sg-enter-y', `${((1 - enter) * 32).toFixed(2)}px`);
-  progressBar.classList.toggle('is-active', uiActive);
-  dotsWrap.classList.toggle('is-active', uiActive);
-  globe.setVisible(active);
-
-  const scrollable = Math.max(1, band.offsetHeight - vh);
-  const progress = clamp(-rect.top / scrollable, 0, 1);
-  $('#sg-progress-fill').style.transform = `scaleX(${progress})`;
-
-  const center = vh / 2;
-  let nearest = 0;
-  let minDist = Infinity;
-  sgSections.forEach((sec, idx) => {
-    const sRect = sec.getBoundingClientRect();
-    const secCenter = sRect.top + sRect.height / 2;
-    const secP = clamp((secCenter - center) / vh, -1, 1);
-    sec.style.setProperty('--sec-p', secP.toFixed(4));
-    const dist = Math.abs(secCenter - center);
-    if (dist < minDist) {
-      minDist = dist;
-      nearest = idx;
-    }
-  });
-
-  const pos = GLOBE_POSITIONS[nearest];
-  const mover = $('#sg-globe-mover');
-  mover.style.transform = `translate3d(${pos.left}vw, ${pos.top}vh, 0) translate3d(-50%, -50%, 0) scale3d(${pos.scale}, ${pos.scale}, 1)`;
-  mover.style.opacity = String(pos.opacity);
-
-  if (nearest !== sgActiveIndex) {
-    sgActiveIndex = nearest;
-    sgDots.forEach((dot, i) => dot.classList.toggle('is-active', i === nearest));
-    if (uiActive) showActiveDotLabel(nearest);
-  }
-}
-
-window.addEventListener('scroll', () => {
-  const dy = window.scrollY - sgLastY;
-  sgLastY = window.scrollY;
-  globe.nudge(dy);
-  if (!sgRaf) {
-    sgRaf = requestAnimationFrame(() => {
-      updateScrollGlobe();
-      sgRaf = 0;
-    });
-  }
-}, {passive: true});
-window.addEventListener('resize', updateScrollGlobe, {passive: true});
-
-const revealObserver = new IntersectionObserver((entries) => {
-  for (const entry of entries) {
-    if (entry.isIntersecting) entry.target.classList.add('is-revealed');
-  }
-}, {threshold: 0.08, rootMargin: '0px 0px -4% 0px'});
-sgSections.forEach((sec) => revealObserver.observe(sec));
-
-sgDots.forEach((dot) => {
-  dot.addEventListener('click', () => {
-    const idx = Number(dot.dataset.sgTarget);
-    sgSections[idx]?.scrollIntoView({behavior: 'smooth', block: 'center'});
-  });
-});
 
 $$('[data-sg-action]').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -249,7 +125,7 @@ $$('[data-sg-action]').forEach((btn) => {
     if (target === 'research') changePage('research');
     else {
       changePage('workspace');
-      $('#import-panel').hidden = false;
+      if (!state.scene) $('#import-panel').hidden = false;
     }
   });
 });
@@ -263,20 +139,7 @@ $$('[data-footer-page]').forEach((link) => {
   });
 });
 
-$$('[data-footer-section]').forEach((link) => {
-  link.addEventListener('click', (event) => {
-    event.preventDefault();
-    const idx = Number(link.dataset.footerSection);
-    sgSections[idx]?.scrollIntoView({
-      behavior: reducedMotionQuery.matches ? 'auto' : 'smooth',
-      block: 'center',
-    });
-  });
-});
-
-updateScrollGlobe();
-
-function newScene(scene) {
+function newScene(scene, mode = 'compare') {
   state.scene = scene;
   $('#import-panel').hidden = true;
   const results = $('#scene-results');
@@ -288,16 +151,70 @@ function newScene(scene) {
     results.addEventListener('animationend', () => results.classList.remove('is-entering'), {once: true});
   }
   state.pair = scene.audit?.pair || null;
-  state.mode = 'compare';
+  state.mode = mode;
   state.layers = scene.metric ? ['base','alternative'] : ['rgb','rank'];
   state.meshLayer = 'above-ground';
   state.coverJob = null;
   state.picking = false;
+  state.point = null;
+  state.probing = false;
+  state.pointRequest++;
+  resetConsole();
+  $('#return-scene').hidden = false;
+  $('#point-reading').replaceChildren();
+  text('#point-hint', 'Select a location to sample the reconstruction.');
   $('#cap').value = 2;
   $('#control-results').replaceChildren();
   render();
-  changePage('workspace');
-  $('#scene-title').focus({preventScroll: true});
+  if (!$('#workspace').hidden) {
+    changePage('workspace');
+    $('#scene-title').focus({preventScroll: true});
+  }
+  if (!scene.metric && !scene.ground) {
+    inspectGround().then(() => {
+      if (state.scene?.id !== scene.id) return;
+      if (state.mode === 'compare' && state.layers[0] === 'rgb' && state.layers[1] === 'rank') state.layers[0] = 'roof-outlines';
+      render();
+    }).catch(error => {
+      if (state.scene?.id === scene.id) {
+        state.scene.groundError = true;
+        showSceneStats(state.scene);
+        message($('#status'), error.message, true);
+      }
+    });
+  }
+}
+
+function renderMeasurements() {
+  const {metric, audit, measurements, depth_model} = state.scene;
+  const {coarse_count, source_size, working_size, score_percentiles} = measurements;
+  const rows = metric ? [
+    ['Reconstructed contrast', metres(audit.base.contrast)],
+    ['Alternative contrast', audit.alternative ? metres(audit.alternative.contrast) : 'Infeasible'],
+    ['Added terrain roughness', audit.status === 'infeasible' ? '∞' : metres(audit.margin)],
+    ['Coarse observations', coarse_count.toLocaleString()],
+  ] : [
+    ['Source image', dimensions(source_size)],
+    ['Working grid', dimensions(working_size)],
+    [depth_model.variant === 'fused' ? 'Image height prior P5–P95 (m)' : 'Model score range (P5–P95)',
+      score_percentiles ? score_percentiles.map(value => formatted(value)).join(' – ') : '—'],
+  ];
+  const modelLabel = {'base':'Depth Anything V2 Base', 'small':'Depth Anything V2 Small', 'fused':'FusedSeg-HE'}[depth_model.variant];
+  if (!metric && state.scene.ground?.roof_count != null) {
+    rows.push(['Building outlines', state.scene.ground.roof_count.toLocaleString()]);
+    if (state.scene.ground.inferred_dividers != null)
+      rows.push(['Additional outlines from separation', state.scene.ground.inferred_dividers.toLocaleString()]);
+    const heights = state.scene.ground.roof_heights_m;
+    if (heights) {
+      rows.push(['Roofs with height estimates', heights.count.toLocaleString()]);
+      if (heights.count) rows.push(['Median estimated roof height', metres(heights.median)]);
+    }
+  }
+  renderRows($('#scene-measurements'), [['Depth model', modelLabel], ...rows]);
+  $('#relative-scale-note').hidden = metric;
+  if (!metric) text('#relative-scale-note', depth_model.variant === 'fused'
+    ? 'Select an outlined roof for its estimated height above ground. Cropping the image can change the estimate.'
+    : 'This backbone produces unitless relative relief.');
 }
 
 function render() {
@@ -305,23 +222,21 @@ function render() {
   if (!scene) return;
   const {audit, metric, geo} = scene;
   text('#scene-title', scene.name);
-  text('#scene-kind', metric ? 'CUSTOM SCENE · METRIC' : 'CUSTOM SCENE · RELATIVE');
+  const imageHeight = !metric && scene.depth_model.variant === 'fused';
+  text('#scene-kind', metric ? 'RGB + DSM · Metric elevation' : imageHeight ? 'RGB · Estimated heights' : 'RGB · Relative relief');
   text('#scene-description', metric ? 'The central observation window from your aerial image and coarse DSM.' :
-    'Relative relief from the frozen depth model.');
-  text('#k0-label', metric ? 'Reconstructed contrast' : 'Mean depth rank');
-  text('#k0', metric ? metres(audit.base.contrast) : '0.50');
-  text('#k1', metric && audit.status === 'infeasible' ? 'Infeasible' : metres(audit?.alternative?.contrast));
-  text('#k2', metric && audit.status === 'infeasible' ? '∞' : metres(audit?.margin));
-  text('#k3', metric ? '196' : 'Image only');
-  text('#audit-badge', metric ? (audit.status === 'feasible' ? 'Feasible' : 'Infeasible') : 'Relative only');
+    imageHeight ? 'Roof outlines and estimated heights from a single aerial image.' : 'Relative relief from the selected frozen model.');
+  renderMeasurements();
+  showSceneStats(scene);
+  text('#audit-badge', metric ? (audit.status === 'feasible' ? 'Feasible' : 'Infeasible') : 'RGB only');
   $('#audit-badge').classList.toggle('warn', metric && audit.status === 'infeasible');
   $('#metric-tools').hidden = !metric;
   $('#relative-hint').hidden = metric;
   renderInspection();
   if (metric) renderAudit();
   text('#scene-meta', [
-    '512 × 512 working grid',
-    metric ? `${formatted(geo.width, 1)} × ${formatted(geo.depth, 1)} m` : 'Dimensionless depth rank',
+    dimensions(scene.measurements.working_size) + ' working grid',
+    metric ? `${formatted(geo.width, 1)} × ${formatted(geo.depth, 1)} m` : 'Unitless depth-rank raster',
     geo.crs || (metric ? 'Local metric coordinates' : ''),
   ].filter(Boolean).join(' · '));
   renderExports();
@@ -356,7 +271,11 @@ function renderAudit() {
     ['Max footprint residual · alt.', residual(audit.alternative?.residual)],
     ['Shift · base / alt.', `${audit.base.shift.join(', ')} / ${audit.alternative?.shift.join(', ') || '—'} px`],
   ];
-  $('#audit-details').replaceChildren(...values.map(([key, value]) => {
+  renderRows($('#audit-details'), values);
+}
+
+function renderRows(list, values) {
+  list.replaceChildren(...values.map(([key, value]) => {
     const item = document.createElement('div');
     const dt = document.createElement('dt');
     dt.textContent = key;
@@ -386,7 +305,13 @@ function renderExports() {
     const link = document.createElement('a');
     link.className = 'export';
     link.href = href;
-    link.textContent = `${label} ↓`;
+    const name = document.createElement('span');
+    name.className = 'export-filename';
+    name.textContent = label;
+    const arrow = document.createElement('span');
+    arrow.setAttribute('aria-hidden','true');
+    arrow.textContent = '↓';
+    link.append(name, arrow);
     return link;
   }));
 }
@@ -395,6 +320,7 @@ function drawSelections() {
   const {scene, pair, picking} = state;
   maps.forEach(map => {
     map.classList.toggle('picking', picking);
+    map.classList.toggle('probing', state.probing);
     const marks = (scene?.metric && pair ? pair : []).map(([row, col], index) => {
       const mark = document.createElement('span');
       mark.className = `selection ${index ? 'second' : ''}`;
@@ -402,11 +328,21 @@ function drawSelections() {
       mark.textContent = index ? 'B' : 'A';
       return mark;
     });
-    if (picking && (map === document.activeElement)) {
+    const focusedMap = map === document.activeElement || (comparison.swiping && maps.includes(document.activeElement));
+    if (picking && focusedMap) {
       const mark = document.createElement('span');
       const [row,col] = state.cursor;
       mark.className = 'selection cursor';
       mark.style.cssText = `top:${(2+row)*3.125}%;left:${(2+col)*3.125}%;width:3.125%;height:3.125%;border-style:dotted;background:transparent`;
+      marks.push(mark);
+    }
+    if (state.point) {
+      const [width, height] = scene.measurements.working_size;
+      const [row, col] = state.point;
+      const mark = document.createElement('span');
+      mark.className = 'point-marker';
+      mark.style.left = (col + .5) / width * 100 + '%';
+      mark.style.top = (row + .5) / height * 100 + '%';
       marks.push(mark);
     }
     map.querySelector('.overlay').replaceChildren(...marks);
@@ -416,12 +352,14 @@ function drawSelections() {
 function renderViewer() {
   const {scene, mode} = state;
   if (!scene) return;
+  updateViewerStudio(scene, mode);
   $$('.segmented button').forEach(button => {
     button.classList.toggle('chosen', button.dataset.mode === mode);
     button.setAttribute('aria-pressed', button.dataset.mode === mode);
   });
   $('#maps').hidden = mode === 'mesh';
   $('#maps').classList.toggle('single', mode !== 'compare');
+  comparison.update(mode === 'compare', scene.metric ? 1 : scene.geo.width / scene.geo.depth);
   $('#mesh-panel').hidden = mode !== 'mesh';
   $('#map-legend').hidden = mode === 'mesh';
   state.mesh?.visible(mode === 'mesh');
@@ -436,7 +374,7 @@ function renderViewer() {
   }
   state.meshAbort?.abort();
   const rasterOptions = [...new Set(['rgb', ...scene.views.filter(key => key !== 'above-ground'), ...(scene.metric ? ['alternative'] : []),
-    ...(scene.canopy ? ['canopy-mask'] : [])])]
+    ...(scene.canopy ? ['canopy-mask'] : []), ...(scene.ground?.roof_count != null ? ['roof-outlines'] : [])])]
     .map(key => [key, labels[key] || key]);
   const layers = mode === 'compare' ? state.layers : [mode === 'rgb' ? 'rgb' : 'rank'];
   maps.forEach((map, index) => {
@@ -447,22 +385,23 @@ function renderViewer() {
     select.disabled = mode !== 'compare';
     const img = map.querySelector('img');
     const none = map.querySelector('.empty-map');
-    const exists = key === 'rgb' || (key === 'canopy-mask' && scene.canopy) || scene.views.includes(key);
+    const exists = key === 'rgb' || (key === 'canopy-mask' && scene.canopy) ||
+      (key === 'roof-outlines' && scene.ground?.roof_count != null) || scene.views.includes(key);
     none.hidden = exists;
     img.hidden = !exists;
     map.style.aspectRatio = scene.metric ? '1' : `${scene.geo.width} / ${scene.geo.depth}`;
     if (!exists) none.textContent = key === 'alternative' ? 'No surface meets this contrast cap within the current model.' : 'View unavailable.';
     else {
       const src = url('image', key);
-      if (img.getAttribute('src') !== src) img.src = src;
+      setStudioRaster(map, src);
       img.alt = labels[key] || key;
     }
   });
   const isDiff = layers.includes('difference');
   const isCanopy = layers.includes('canopy-preview') || layers.includes('canopy-mask');
   const isRank = mode === 'depth' || !scene.metric || layers.includes('rank');
-  const mixed = layers.some(key => key !== 'rank' && key !== 'rgb');
-  const hideScale = mode === 'rgb';
+  const mixed = layers.some(key => !['rank','rgb','roof-outlines'].includes(key));
+  const hideScale = mode === 'rgb' || layers.every(key => ['rgb','roof-outlines'].includes(key));
   const scale = hideScale ? ['', ''] : isRank && !mixed ? ['0','1'] : isDiff ? ['Lower','Higher'] : scene.scale.map(metres);
   text('#minimum', scale[0]); text('#maximum', scale[1]);
   const legend = $('.legend>div:first-child');
@@ -477,13 +416,21 @@ function renderViewer() {
 
 async function renderMesh() {
   state.meshAbort?.abort();
+  if ($('#workspace').hidden || $('#scene-results').hidden) {
+    state.meshNeedsRefresh = true;
+    state.mesh?.visible(false);
+    return;
+  }
+  state.meshNeedsRefresh = false;
   const abort = new AbortController();
   state.meshAbort = abort;
   const serial = ++state.renderIndex;
   const key = state.meshLayer;
   const host = $('#mesh-view');
   const datum = $('#mesh-datum');
-  const current = () => serial === state.renderIndex && state.mode === 'mesh';
+  const loading = $('#mesh-loading');
+  loading.hidden = false;
+  const current = () => !abort.signal.aborted && serial === state.renderIndex && state.mode === 'mesh';
   const separateCrowns = key === 'above-ground' && $('#foliage').value === 'points';
   const modeled = key === 'above-ground' && $('#foliage').value === 'objects';
   $('#foliage').hidden = key !== 'above-ground';
@@ -500,11 +447,13 @@ async function renderMesh() {
         message(datum, `${ground.reason} Select ${metric ? 'Absolute elevation' : 'Raw depth rank'} to inspect the original surface.`);
         return;
       }
-      const units = metric ? 'Estimated metres above local ground' : 'Relative object relief above local ground · no metre scale';
+      const units = metric ? 'Estimated metres above local ground' : state.scene.depth_model.variant === 'fused'
+        ? 'Image-only height estimates · horizontal scale unknown · vertical display exaggerated'
+        : 'Relative object relief above local ground · no metre scale';
       const weak = ground.weak_ground_fraction > 0 ? ' · less certain where visible ground is sparse' : '';
-      message(datum, units + weak);
+      message(datum, units + (ground.source === 'Supplied bare-earth DTM' ? ' · supplied terrain reference' : '') + weak);
     } else {
-      message(datum, key === 'rank' ? 'Raw camera-relative depth rank · dimensionless' :
+      message(datum, key === 'rank' ? 'Frozen model output rank · dimensionless' :
         key === 'canopy-preview' ? 'Canopy-reduced surface · near-ground interpolation and unsupported gaps' :
         'Absolute surface elevation · includes terrain slope');
     }
@@ -517,11 +466,13 @@ async function renderMesh() {
     if (modeled) {
       const data = await api(sceneUrl() + '/objects', {signal: abort.signal});
       if (!current()) return;
-      if (data.trees.length || data.buildings.length) {
+      if (data.trees.length || data.shrubs?.length || data.grass_fraction || data.buildings.length) {
         await state.mesh.setObjects(data,state.scene.geo,url('image','texture'),url('image','object-ground'),
           $('#exaggeration').value,!state.scene.metric,serial);
-        if (current()) datum.textContent += ' · ' + data.trees.length + ' modeled crowns · ' + data.buildings.length +
-          ' building outlines · branches, façade details and hidden ground are illustrative';
+        if (current()) datum.textContent += ' · ' + data.trees.length + ' trees · ' + (data.shrubs?.length || 0) + ' shrub clusters · ' + percent(data.grass_fraction || 0) + ' grass-like cover · ' + data.buildings.length +
+          (data.footprint_source === 'mapped' ? ' mapped roof sections' : ' image-derived building outlines') +
+          (data.buildings.some(b => b.height == null) ? ' · ' + data.buildings.filter(b => b.height == null).length + ' heights unavailable' : '') +
+          ' · branches, façade details and hidden ground are illustrative';
         return;
       }
       datum.textContent += ' · no supported object outlines; showing continuous relief';
@@ -558,6 +509,11 @@ async function renderMesh() {
       host.hidden = true;
       message(datum, `3D viewer: ${error.message}`, true);
     }
+  } finally {
+    if (state.meshAbort === abort) {
+      state.meshAbort = null;
+      loading.hidden = true;
+    }
   }
 }
 
@@ -586,9 +542,10 @@ async function inspectGround() {
 
 function setPending(pending) {
   state.pending = pending;
-  for (const selector of ['#controls', '#audit-form button', '#pick', '#canopy', '#import-button', '#import-form [name=image]', '#import-form [name=coarse]']) {
+  for (const selector of ['#controls', '#audit-form button', '#pick', '#inspect-point', '#canopy', '#import-button', '#depth-model', '#rgb-roof-mode', '#import-form [name=image]', '#import-form [name=coarse]']) {
     $(selector).disabled = pending;
   }
+  for (const input of document.querySelectorAll('#import-form [name=footprints], #import-form [name=terrain], #clear-image')) input.disabled = pending;
 }
 
 async function action(handler, waiting) {
@@ -632,9 +589,10 @@ $('#brand-home').addEventListener('click', event => {
   event.preventDefault();
   changePage('landing');
 });
-$$('[data-page]').forEach(button => button.addEventListener('click', () => changePage(button.dataset.page)));
+$$('#section-navigation [data-page]').forEach(button => button.addEventListener('click', () => changePage(button.dataset.page)));
 $$('.segmented button').forEach(button => button.addEventListener('click', () => {
   state.mode = button.dataset.mode;
+  state.probing = state.probing && state.mode === 'rgb';
   if (state.mode !== 'mesh') ++state.renderIndex;
   renderViewer();
 }));
@@ -665,6 +623,7 @@ $('#audit-form').addEventListener('submit', event => { event.preventDefault(); r
 
 function beginPicking() {
   if (state.picking) return;
+  state.probing = false;
   state.mode = 'compare';
   state.layers[0] = 'rgb';
   state.picking = true;
@@ -681,15 +640,91 @@ $('#pick').addEventListener('click', () => {
     render();
   } else beginPicking();
 });
-maps.forEach(map => {
-  map.addEventListener('click', event => {
+async function inspectPixel(row, col) {
+  const request = ++state.pointRequest;
+  const path = sceneUrl() + '/point?row=' + row + '&col=' + col;
+  state.point = [row, col];
+  showPointTools();
+  updatePointSample(null);
+  drawSelections();
+  $('#point-reading').replaceChildren();
+  text('#point-hint', 'Reading the selected pixel…');
+  const display = reading => {
+    const formatHeight = reading.metric ? metres : v => formatted(v, 3);
+    const rows = [['Grid pixel (x, y)', (col + 1) + ', ' + (row + 1)]];
+    rows.push(reading.metric ? ['Surface elevation', metres(reading.elevation)] :
+      ['Depth rank (unitless)', formatted(reading.depth_rank, 3)]);
+    if (reading.rgb_surface_height_m != null) rows.push(['Surface height at pixel (RGB only)', metres(reading.rgb_surface_height_m)]);
+    else if (reading.above_ground !== null) rows.push([
+      reading.metric ? 'Estimated height above ground' : 'Relative relief (unitless)',
+      formatHeight(reading.above_ground)]);
+    if (reading.estimated_height_m != null) rows.push(['Estimated roof height (RGB only)', metres(reading.estimated_height_m)]);
+    else if (reading.modeled_roof_height != null) rows.push([
+      reading.metric ? '3D roof height above ground' : '3D roof relief (unitless)',
+      formatHeight(reading.modeled_roof_height)]);
+    if (reading.roof_obscured) rows.push(['3D roof height', 'Unavailable · vegetation obscures the roof']);
+    if (reading.roof_height_unavailable) rows.push(['3D roof height', 'Unavailable · insufficient height evidence']);
+    renderRows($('#point-reading'), rows);
+    updatePointSample(reading, col + 1, row + 1);
+  };
+  try {
+    let reading = await api(path);
+    if (request !== state.pointRequest) return;
+    display(reading);
+    if (reading.above_ground === null && !state.scene.ground) {
+      text('#point-hint', 'Estimating the local ground reference…');
+      await inspectGround();
+      if (request !== state.pointRequest) return;
+      reading = await api(path);
+      if (request !== state.pointRequest) return;
+      display(reading);
+    }
+    text('#point-hint', reading.above_ground === null ?
+      'Local ground height unavailable at this point.' : 'Sampled from the reconstruction grid.');
+  } catch (error) {
+    if (request === state.pointRequest) text('#point-hint', error.message);
+  }
+}
+
+$('#inspect-point').addEventListener('click', () => {
+  state.probing = true;
+  if (state.picking) state.pair = state.scene.audit.pair;
+  state.picking = false;
+  if (!comparison.swiping) {
+    if (!state.scene.metric && state.scene.ground?.roof_count != null) {
+      state.mode = 'compare';
+      state.layers[0] = 'roof-outlines';
+    } else state.mode = 'rgb';
+  }
+  render();
+  maps[0].focus();
+  text('#point-hint', 'Click a map to sample the reconstruction. Use Enter for the centre or arrow keys to move one pixel.');
+});
+maps.forEach((map, index) => {
+  const canInspect = () => state.probing ||
+    (state.mode === 'compare' && (state.layers[index] === 'roof-outlines' ||
+      (comparison.swiping && state.layers.includes('roof-outlines'))));
+  onMapTap(map, event => {
     const box = map.getBoundingClientRect();
+    if (canInspect()) {
+      const [w, h] = state.scene.measurements.working_size;
+      inspectPixel(clamp(Math.floor((event.clientY-box.top)*h/box.height), 0, h-1),
+        clamp(Math.floor((event.clientX-box.left)*w/box.width), 0, w-1));
+      return;
+    }
     choosePoint([Math.floor(32*(event.clientY-box.top)/box.height)-2,
       Math.floor(32*(event.clientX-box.left)/box.width)-2]);
   });
   map.addEventListener('keydown', event => {
-    if (!state.picking) return;
     const delta = {ArrowUp:[-1,0], ArrowDown:[1,0], ArrowLeft:[0,-1], ArrowRight:[0,1]}[event.key];
+    if (canInspect() && (delta || event.key === 'Enter')) {
+      event.preventDefault();
+      const [w, h] = state.scene.measurements.working_size;
+      const [row, col] = state.point || [Math.floor(h/2), Math.floor(w/2)];
+      inspectPixel(clamp(row+(delta?.[0] || 0), 0, h-1), clamp(col+(delta?.[1] || 0), 0, w-1));
+      return;
+    }
+    if (!state.picking) return;
     if (delta) {
       event.preventDefault();
       state.cursor = state.cursor.map((coord, i) => Math.max(0, Math.min(27, coord+delta[i])));
@@ -725,119 +760,23 @@ $('#canopy').addEventListener('click', () => {
 });
 
 const imageInput = $('#import-form [name=image]');
-const dropZone = $('#image-drop');
-const reconstructOrb = mountGeneratingOrb($('#reconstruct-orb'), {
-  size: 240,
-  depth: 1.0,
-  speed: 2.0,
-  duration: 2000,
-  stagger: 100,
-  pop: 1.15,
-  restOpacity: 0.4,
-  textSize: 1.2,
-  tracking: 0,
-  text: 'Generating',
-  showText: true,
-  highlightColor: '#ffffff',
-  haloColor: '#a8eff2',
-  coreColor: '#206781',
-  haloColorAlt: '#ffca77',
-  coreColorAlt: '#163a59',
-  textColor: '#ffffff',
-  playback: 'pause',
-});
-
-const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-const motionMs = (ms) => reducedMotionQuery.matches ? 0 : ms;
-const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-
-async function startReconstructionAnimation() {
-  const panel = $('#import-panel');
-  const importView = $('#import-view');
-  const stage = $('#reconstruct-stage');
-  const results = $('#scene-results');
-
-  if (!results.hidden) results.classList.add('is-reconstructing');
-  importView.classList.remove('is-returning');
-  importView.classList.add('is-leaving');
-  panel.classList.remove('is-exiting');
-  panel.classList.add('is-generating');
-
-  await wait(motionMs(220));
-
-  importView.hidden = true;
-  importView.classList.remove('is-leaving');
-
-  stage.classList.remove('is-exiting', 'is-completing', 'is-active');
-  stage.hidden = false;
-
-  reconstructOrb.setText('Generating');
-  reconstructOrb.setPlayback('play');
-
-  if (reducedMotionQuery.matches) {
-    reconstructOrb.setPhase('active');
-    stage.classList.add('is-active');
-    return;
+const showSelectedImage = bindImagePicker(imageInput, error => message($('#import-status'), error, Boolean(error)));
+function showTransfer(active) {
+  const preview = $('#transfer-preview');
+  preview.replaceChildren();
+  if (active) {
+    const image = $('#photo-preview img');
+    if (image) preview.append(image.cloneNode(false));
   }
-
-  reconstructOrb.setPhase('entering');
-  await nextFrame();
-  stage.classList.add('is-active');
-  reconstructOrb.setPhase('active');
-}
-
-async function finishReconstructionAnimation() {
-  const panel = $('#import-panel');
-  const importView = $('#import-view');
-  const stage = $('#reconstruct-stage');
-
-  stage.classList.add('is-completing');
-  reconstructOrb.setPhase('completing');
-  reconstructOrb.setText('Scene ready');
-
-  await wait(motionMs(560));
-
-  stage.classList.add('is-exiting');
-  stage.classList.remove('is-active');
-  reconstructOrb.setPhase('exiting');
-  panel.classList.add('is-exiting');
-
-  await wait(motionMs(340));
-
-  reconstructOrb.setPlayback('pause');
-  reconstructOrb.setPhase('idle');
-  stage.hidden = true;
-  stage.classList.remove('is-completing', 'is-exiting', 'is-active');
-  panel.hidden = true;
-  panel.classList.remove('is-generating', 'is-exiting');
-  importView.hidden = false;
-  $('#scene-results').classList.remove('is-reconstructing');
-}
-
-async function abortReconstructionAnimation() {
-  const panel = $('#import-panel');
-  const importView = $('#import-view');
-  const stage = $('#reconstruct-stage');
-
-  stage.classList.add('is-exiting');
-  stage.classList.remove('is-active');
-  reconstructOrb.setPhase('exiting');
-  panel.classList.remove('is-generating');
-
-  await wait(motionMs(240));
-
-  reconstructOrb.setPlayback('pause');
-  reconstructOrb.setPhase('idle');
-  stage.hidden = true;
-  stage.classList.remove('is-exiting', 'is-completing', 'is-active');
-  importView.hidden = false;
-  importView.classList.add('is-returning');
-  $('#scene-results').classList.remove('is-reconstructing');
+  preview.hidden = !preview.childElementCount;
+  $('#import-view').hidden = active;
+  $('#reconstruct-stage').hidden = !active;
 }
 
 $('#open-import').addEventListener('click', () => {
-  changePage('workspace');
+  $('#scene-results').hidden = true;
   $('#import-panel').hidden = false;
+  changePage('workspace');
   if (!state.pending) {
     $('#import-view').hidden = false;
     $('#reconstruct-stage').hidden = true;
@@ -845,61 +784,94 @@ $('#open-import').addEventListener('click', () => {
   }
 });
 
-function showSelectedImage() {
-  text('#selected-image', imageInput.files[0]?.name || '');
-  message($('#import-status'));
+$('#return-scene').addEventListener('click', () => {
+  if (!state.scene) return;
+  $('#import-panel').hidden = true;
+  $('#scene-results').hidden = false;
+  changePage('workspace');
+  $('#scene-title').focus({preventScroll: true});
+});
+
+function linkedScene() {
+  return /^#workspace\/([0-9a-f]{32})\/3d$/.exec(location.hash)?.[1];
 }
 
-imageInput.addEventListener('change', showSelectedImage);
-dropZone.addEventListener('dragover', event => {
-  if (!event.dataTransfer.types.includes('Files')) return;
-  event.preventDefault();
-  event.dataTransfer.dropEffect = state.pending ? 'none' : 'copy';
-  dropZone.classList.toggle('is-dragging', !state.pending);
-});
-dropZone.addEventListener('dragleave', event => {
-  if (!dropZone.contains(event.relatedTarget)) dropZone.classList.remove('is-dragging');
-});
-dropZone.addEventListener('drop', event => {
-  event.preventDefault();
-  dropZone.classList.remove('is-dragging');
-  if (state.pending) return;
-  const files = event.dataTransfer.files;
-  if (files.length !== 1) {
-    message($('#import-status'), 'Drop one aerial image at a time.', true);
+function pageFromHash() {
+  if (linkedScene()) return 'workspace';
+  const route = location.hash.slice(1);
+  return document.getElementById(route)?.closest('main')?.id || 'landing';
+}
+async function restoreRoute() {
+  const page = pageFromHash();
+  if (document.body.dataset.page !== page) changePage(page, false);
+  const id = linkedScene();
+  if (id) {
+    if (state.scene?.id !== id) {
+      message($('#status'), 'Opening the reconstructed scene…');
+      try {
+        const scene = await post('/api/scene/' + id + '/ground');
+        if (linkedScene() !== id || state.pending) return;
+        message($('#status'));
+        newScene(scene, 'mesh');
+      } catch (error) {
+        if (linkedScene() === id) message($('#status'), 'Could not open this scene. Import the image again to reconstruct it.', true);
+        return;
+      }
+    } else if (state.mode !== 'mesh') {
+      state.mode = 'mesh';
+      renderViewer();
+    }
+    $('#surface-studio').scrollIntoView({block:'start', behavior:'instant'});
     return;
   }
-  imageInput.files = files;
-  showSelectedImage();
-});
+  const section = document.getElementById(location.hash.slice(1));
+  if (section && section.id !== page) section.scrollIntoView({block:'start', behavior:'instant'});
+}
+window.addEventListener('popstate', restoreRoute);
+const initialPage = pageFromHash();
+history.replaceState({elevoraPage:initialPage}, '');
+document.body.dataset.page = 'landing';
+if (initialPage !== 'landing') restoreRoute();
+else {
+  loadOverviewSurface();
+  revealPage('landing');
+}
 
 $('#import-form').addEventListener('submit', async event => {
   event.preventDefault();
   if (state.pending) return;
   const form = event.currentTarget;
   const body = new FormData(form);
-  const startedAt = performance.now();
+  const progress = $('#image-transfer');
+  progress.removeAttribute('value');
+  progress.hidden = false;
+  text('#reconstruct-status', 'Uploading imagery');
+  text('#reconstruct-file', imageInput.files[0].name);
 
   message($('#status'));
   message($('#import-status'));
   setPending(true);
   text('#import-button', 'Reconstructing…');
 
-  const enterPromise = startReconstructionAnimation();
+  text('#transfer-count', '');
+  showTransfer(true);
   try {
-    const scene = await api('/api/scene', {method:'POST', body, signal:AbortSignal.timeout(120000)});
-    await enterPromise;
-    const minVisible = motionMs(850);
-    const elapsed = performance.now() - startedAt;
-    if (elapsed < minVisible) await wait(minVisible - elapsed);
-    await finishReconstructionAnimation();
+    const scene = await uploadScene(body, fraction => {
+      progress.value = Math.round(fraction * 100);
+      text('#transfer-count', progress.value + '% transferred');
+    }, () => {
+      progress.hidden = true;
+      text('#transfer-count', 'Image transferred');
+      text('#reconstruct-status', 'Reconstructing surface');
+    });
+    text('#reconstruct-status', 'Opening scene');
+    showTransfer(false);
     newScene(scene);
     form.reset();
     form.querySelector('details').open = false;
     showSelectedImage();
   } catch (error) {
-    await enterPromise;
-    await abortReconstructionAnimation();
+    showTransfer(false);
     const detail = error.name === 'TimeoutError' ? 'Reconstruction took more than two minutes. You can retry with the selected image.' : error.message;
     message($('#import-status'), detail, true);
   } finally {

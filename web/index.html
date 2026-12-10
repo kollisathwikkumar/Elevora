@@ -3,210 +3,268 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Elevora</title>
+  <title>Elevora · Aerial surface atlas</title>
   <link rel="icon" type="image/png" href="/web/assets/elevora-logo-dark.png" media="(prefers-color-scheme: light)">
   <link rel="icon" type="image/png" href="/web/assets/elevora-logo-light.png" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="/web/style.css">
+  <link rel="stylesheet" href="/web/research-chart.css">
+  <link rel="stylesheet" href="/web/import.css">
+  <link rel="stylesheet" href="/web/compare.css">
+  <link rel="stylesheet" href="/web/studio.css">
+  <link rel="stylesheet" href="/web/overview.css">
+  <link rel="stylesheet" href="/web/viewer-studio.css">
+  <link rel="preload" href="/web/fonts/Archivo-Atlas.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/web/atlas.css">
   <script type="importmap">{"imports":{"three":"/web/vendor/three.module.min.js"}}</script>
+  <script defer src="/web/vendor/gsap/gsap.min.js"></script>
   <script type="module" src="/web/app.js"></script>
+  <script type="module" src="/web/overview.js"></script>
 </head>
 <body>
   <nav class="topbar" id="topbar" aria-label="Primary">
     <a class="brand" href="#hero" id="brand-home">
       <img class="brand-logo brand-logo--light" src="/web/assets/elevora-logo-light.png" alt="Elevora">
       <img class="brand-logo brand-logo--dark" src="/web/assets/elevora-logo-dark.png" alt="Elevora">
-      <span>Elevora</span>
+      <span aria-hidden="true">Elevora</span>
     </a>
-    <div class="nav-links" role="navigation" aria-label="Primary sections">
-      <button class="nav-selected" data-page="landing">Overview</button>
+    <button class="site-menu" id="site-menu" type="button" aria-controls="section-navigation" aria-expanded="false">Menu <i aria-hidden="true"></i></button>
+    <div class="nav-links" id="section-navigation">
+      <button class="nav-selected" data-page="landing" aria-current="page">Overview</button>
       <button data-page="workspace">Workspace</button>
       <button data-page="research">Study results</button>
     </div>
-    <button id="open-import" class="button nav-cta">＋ Import scene</button>
+    <button id="open-import" class="button nav-cta"><span aria-hidden="true">＋</span> Import scene</button>
   </nav>
 
   <header class="hero" id="hero">
-    <video
-      class="hero-ascii"
-      src="https://assets.21st.dev/ascii-recipes/videos/user_3Fix6InB1bk6aeoacsl7T0fU8kp/57514ef9-f742-4f5b-ad10-14225764d0a9.mp4"
-      poster="https://assets.21st.dev/ascii-recipes/thumbnails/user_3Fix6InB1bk6aeoacsl7T0fU8kp/2184bb79-7a23-434f-b246-135cb68c38a4.png"
-      autoplay
-      loop
-      muted
-      playsinline
-      aria-label="earth — animated ASCII art"
-    ></video>
-    <div class="hero-scrim" aria-hidden="true"></div>
-    <div class="hero-center">
-      <div class="hero-stack">
-        <h1 class="hero-title">Elevora</h1>
+    <div class="hero-inner">
+      <div class="hero-copy">
+        <h1 id="landing-title">From image<br>to elevation</h1>
+        <p>Build a 3D surface from one aerial image. Add a coarse elevation model to test which height differences the measurements support.</p>
         <div class="hero-actions">
-          <button type="button" class="button hero-btn-primary" data-sg-action="workspace">Try Elevora</button>
+          <button type="button" class="button hero-btn-primary" data-sg-action="workspace">Open workspace <span aria-hidden="true">→</span></button>
           <button type="button" class="button hero-btn-secondary" data-sg-action="research">Study results</button>
         </div>
+        <figure class="atlas-source">
+          <img src="/web/assets/relief/study-aerial.webp" width="80" height="80" alt="Overhead photograph used for the French relief model">
+          <figcaption><strong>Source orthophoto</strong><span>FLAIR-HUB, France</span><span>0.20 m per pixel</span></figcaption>
+        </figure>
       </div>
+      <figure class="relief-figure" aria-labelledby="relief-title">
+        <div class="relief-heading"><h2 id="relief-title">Reconstructed surface</h2><span>89.4 m sample span</span></div>
+        <div class="relief-stage" id="relief-stage">
+          <img id="relief-poster" src="/web/assets/relief/contour-view.webp" alt="Oblique view of the French study surface with two-metre elevation contours." fetchpriority="high">
+          <div class="terrain-scale" id="terrain-scale" hidden><i aria-hidden="true"></i>20 m</div>
+        </div>
+        <figcaption class="relief-controls">
+          <div class="relief-switch" role="group" aria-label="Study surface appearance">
+            <button type="button" data-relief="contours" aria-pressed="true">Contours</button>
+            <button type="button" data-relief="aerial" aria-pressed="false">Aerial</button>
+          </div>
+          <button type="button" id="relief-reset" class="relief-reset" hidden aria-label="Reset surface rotation"><span aria-hidden="true">↺</span> Reset view</button>
+          <span id="relief-help">2 m contours</span>
+        </figcaption>
+      </figure>
     </div>
+    <div class="hero-bottom"><button type="button" id="hero-method"><span aria-hidden="true">↓</span> Explore the method</button></div>
   </header>
 
-  <section class="scroll-globe" id="scroll-globe" aria-label="Elevora overview">
-    <div class="sg-progress" id="sg-progress" aria-hidden="true">
-      <div class="sg-progress-fill" id="sg-progress-fill"></div>
-    </div>
-
-    <div class="sg-dots" id="sg-dots" aria-label="Section navigation">
-      <div class="sg-dot-rail" aria-hidden="true"></div>
-      <div class="sg-dot-item">
-        <span class="sg-dot-label">Overview</span>
-        <button class="sg-dot is-active" type="button" data-sg-target="0" aria-label="Go to Overview"></button>
-      </div>
-      <div class="sg-dot-item">
-        <span class="sg-dot-label">The problem</span>
-        <button class="sg-dot" type="button" data-sg-target="1" aria-label="Go to The problem"></button>
-      </div>
-      <div class="sg-dot-item">
-        <span class="sg-dot-label">Audit method</span>
-        <button class="sg-dot" type="button" data-sg-target="2" aria-label="Go to Audit method"></button>
-      </div>
-      <div class="sg-dot-item">
-        <span class="sg-dot-label">Feasibility</span>
-        <button class="sg-dot" type="button" data-sg-target="3" aria-label="Go to Feasibility"></button>
-      </div>
-    </div>
-
-    <div class="sg-globe-stage" id="sg-globe-stage" aria-hidden="true">
-      <div class="sg-globe-mover" id="sg-globe-mover">
-        <div class="sg-globe-host" id="sg-globe-host"></div>
-      </div>
-    </div>
-
-    <article class="sg-section sg-align-left" id="sg-sec-0" data-sg-index="0">
-      <div class="sg-content">
-        <h2 class="sg-title sg-title-lead reveal-item" style="--d:0ms">
-          Know how much your elevation model could be wrong, not just what it says.
-        </h2>
-        <p class="sg-desc reveal-item" style="--d:90ms">A coarse elevation cell can hide a roof and a road behind one average. We audit your digital surface model (DSM) by building a second surface that matches every measured cell mean but shows a very different height step.</p>
-        <div class="sg-actions reveal-item" style="--d:170ms">
-          <button type="button" class="button primary sg-btn" data-sg-action="workspace">Open workspace</button>
-          <a class="button secondary sg-btn" href="/api/paper" target="_blank" rel="noopener">Read the paper ↗</a>
-        </div>
-      </div>
-    </article>
-
-    <article class="sg-section sg-align-center" id="sg-sec-1" data-sg-index="1">
-      <div class="sg-content">
-        <h2 class="sg-title reveal-item" style="--d:0ms">The problem &amp; method</h2>
-        <p class="sg-desc reveal-item" style="--d:90ms">A roof edge can be clearly visible in an aerial photo, yet sit inside a single coarse DSM cell. The cell's mean elevation is known, but the height difference between the roof and the road beside it is not. Two very different 3D shapes can produce the same measurements, and standard reconstructions pick one without telling you.</p>
-        <p class="sg-desc reveal-item" style="--d:170ms">We reconstruct one surface from your coarse DSM and a single near-nadir RGB image. We then search for an alternative surface that reproduces the same footprint means with the selected height contrast reduced to 2 m or less. Both surfaces are delivered as full elevation rasters, so you can see exactly which parts of the scene can change.</p>
-      </div>
-    </article>
-
-    <article class="sg-section sg-align-left" id="sg-sec-2" data-sg-index="2">
-      <div class="sg-content">
-        <h2 class="sg-title reveal-item" style="--d:0ms">The erasure margin</h2>
-        <p class="sg-desc reveal-item" style="--d:90ms">The <strong>erasure margin</strong> is the extra terrain roughness, in metres, needed to shrink a height step to 2 m or less. A margin of zero means an equally smooth surface satisfies the limit. A larger margin means the step is better supported by the data. An infinite margin means no surface in the model family can satisfy the limit.</p>
-        <div class="sg-features">
-          <div class="sg-feature reveal-item" style="--d:160ms">
-            <h3>Measurement fidelity</h3>
-            <p>Every reconstructed surface matches the input footprint means to within 10⁻⁹ m before export. After single-precision export, the maximum discrepancy was 5.9×10⁻⁶ m. In the worked example, two surfaces with identical alignment reproduced all 196 footprint means, with contrasts of 5.44 m and 2.00 m.</p>
+  <div id="scroll-globe">
+    <section class="ov-method" aria-labelledby="worked-title">
+      <div class="ov-bound">
+        <header class="ov-section-head">
+          <h2 id="worked-title">One roof edge,<br>two possible surfaces</h2>
+          <p>The roof and road share a coarse elevation cell. Both fitted surfaces match the same 196 footprint means, yet give different height steps between squares A and B.</p>
+        </header>
+        <figure class="ov-exhibit" aria-labelledby="ov-figure-title">
+          <div class="ov-plate">
+            <div class="ov-plate-head"><span>FLAIR-HUB / France</span><span>0.2 m per pixel</span></div>
+            <div class="ov-map" tabindex="0" role="slider" aria-label="Worked tile comparison divider" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="48" aria-valuetext="48% aerial, 52% reconstruction" aria-describedby="worked-slider-help">
+              <img id="worked-right-image" src="/web/assets/overview/reconstruction.webp" width="320" height="192" alt="" loading="lazy" draggable="false">
+              <img id="worked-left-image" src="/web/assets/overview/aerial.webp" width="320" height="192" alt="" loading="lazy" draggable="false">
+              <span class="ov-square sq-a" aria-hidden="true"><b>A</b></span><span class="ov-square sq-b" aria-hidden="true"><b>B</b></span>
+              <span class="ov-scale" aria-hidden="true"><i></i>10 m</span>
+              <span class="ov-divider" aria-hidden="true"><i><b></b><b></b></i></span>
+            </div>
+            <div class="ov-map-labels" aria-hidden="true"><span id="worked-left-label">Left / Aerial</span><span id="worked-right-label">Right / Reconstruction</span></div>
+            <p id="worked-slider-help" class="ov-sr">Drag across the image or press Left and Right to move the divider. Home and End reveal one layer.</p>
           </div>
-          <div class="sg-feature reveal-item" style="--d:240ms">
-            <h3>Lightweight and transparent</h3>
-            <p>Uses a frozen Depth Anything V2 Small model with 24.8M parameters, with no retrained weights and no additional neural weights for reconstruction. The optimisation is exact: checked against a general constrained optimizer on 80 synthetic cases, with objective values agreeing to better than 10⁻⁹ m.</p>
+          <figcaption class="ov-figure-info">
+            <h3 id="ov-figure-title">Compare the study tile</h3>
+            <label for="worked-left">Left layer</label>
+            <select id="worked-left">
+              <option value="aerial">Aerial</option><option value="reconstruction">Reconstruction</option><option value="alternative">Alternative</option><option value="reference">Reference</option>
+            </select>
+            <fieldset class="ov-layers">
+              <legend>Right layer</legend>
+              <label><input type="radio" name="worked-layer" value="aerial"><span>Aerial</span></label>
+              <label><input type="radio" name="worked-layer" value="reconstruction" checked><span>Reconstruction</span></label>
+              <label><input type="radio" name="worked-layer" value="alternative"><span>Alternative</span></label>
+              <label><input type="radio" name="worked-layer" value="reference"><span>Reference</span></label>
+            </fieldset>
+            <div class="ov-contrast" aria-live="polite" aria-atomic="true">
+              <span>Right layer · A minus B</span><strong id="worked-value">5.44 m</strong>
+              <p id="worked-description">Reconstructed height difference between the two 3.2 m squares.</p>
+            </div>
+            <p class="ov-key">Elevation <i aria-hidden="true"></i> <span>525–570 m</span></p>
+          </figcaption>
+        </figure>
+        <div class="ov-notes">
+          <details class="ov-details">
+            <summary>How the audit works<span aria-hidden="true"></span></summary>
+            <ol>
+              <li><b>Reconstruct.</b> A frozen depth model ranks image pixels. Fit the terrain and gains to the coarse footprint means.</li>
+              <li><b>Constrain.</b> Fit a second surface from the same family with a limit on the height difference between squares A and B.</li>
+              <li><b>Measure.</b> The erasure margin is the least extra terrain roughness needed to meet the limit. Here roughness rises from 7.50 to 8.51 m.</li>
+            </ol>
+          </details>
+          <details class="ov-details">
+            <summary>Numerical checks<span aria-hidden="true"></span></summary>
+            <p>The French reconstructions matched the input footprint means within 10⁻⁹ m before export. In the released two-surface example, the maximum discrepancy after single-precision export was 5.9 × 10⁻⁶ m.</p>
+            <p>The paper used frozen Depth Anything V2 Small (24.8 million parameters). In 80 synthetic cases the solver and a general constrained optimiser agreed on the objective to within 10⁻⁹ m.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+    <section class="ov-evidence" id="overview-evidence" aria-labelledby="ov-evidence-title">
+      <div class="ov-bound ov-evidence-grid">
+        <div class="ov-evidence-intro">
+          <h2 id="ov-evidence-title">Which steps can shrink to 2 m?</h2>
+          <p>For each reconstructed step above 2 m, the solver searched for an alternative that met the cap and preserved the coarse measurements.</p>
+          <button type="button" class="ov-textlink" data-sg-action="research">Explore study results <span aria-hidden="true">→</span></button>
+        </div>
+        <div class="ov-evidence-values">
+          <div class="ov-chart-key"><span>Feasible alternative</span><span>No feasible fit</span></div>
+          <div class="ov-evidence-row">
+            <h3>France</h3><p><strong>146</strong> of 169</p>
+            <meter min="0" max="169" value="146" aria-label="French pairs with a feasible alternative">146 of 169</meter>
+            <small>23 steps had no feasible alternative in the tested family.</small>
+          </div>
+          <div class="ov-evidence-row">
+            <h3>Netherlands</h3><p><strong>67</strong> of 72</p>
+            <meter min="0" max="72" value="67" aria-label="Dutch pairs with a feasible alternative">67 of 72</meter>
+            <small>5 steps had no feasible alternative in the tested family.</small>
           </div>
         </div>
       </div>
-    </article>
-
-    <article class="sg-section sg-align-center" id="sg-sec-3" data-sg-index="3">
-      <div class="sg-content">
-        <h2 class="sg-title reveal-item" style="--d:0ms">How often an alternative exists</h2>
-        <p class="sg-desc reveal-item" style="--d:90ms">Of 169 French contrasts above 2 m, the solver found a feasible alternative at or below 2 m for 146 of them. In the Netherlands, it found one for 67 of 72. This tells users which height steps are fragile and which are firmly pinned by the data.</p>
-        <div class="sg-actions sg-actions-center reveal-item" style="--d:170ms">
-          <button type="button" class="button primary sg-btn" data-sg-action="workspace">Audit a DSM</button>
-          <button type="button" class="button secondary sg-btn" data-sg-action="research">Study results</button>
-        </div>
-      </div>
-    </article>
-  </section>
-
-  <footer class="elevora-footer" id="landing-footer" aria-label="Overview footer">
-    <div class="footer-inner">
-      <div class="footer-col">
-        <ul class="footer-links">
-          <li><a href="#workspace" data-footer-page="workspace">Workspace</a></li>
-          <li><a href="#research" data-footer-page="research">Study results</a></li>
-          <li><a href="/api/paper" target="_blank" rel="noopener">Read the paper ↗</a></li>
-          <li><a href="/api/study-files">Source &amp; results ↓</a></li>
-        </ul>
-        <p class="footer-copyright">
-          <img class="footer-brand-mark" src="/web/assets/elevora-logo-light.png" alt="" aria-hidden="true">
-          <span>Elevora 2026. All Rights Reserved.</span>
-        </p>
-      </div>
-      <div class="footer-col footer-col--right">
-        <ul class="footer-links footer-links--right">
-          <li><a href="#sg-sec-0" data-footer-section="0">Overview</a></li>
-          <li><a href="#sg-sec-1" data-footer-section="1">The problem</a></li>
-          <li><a href="#sg-sec-2" data-footer-section="2">Audit method</a></li>
-          <li><a href="#sg-sec-3" data-footer-section="3">Feasibility</a></li>
-        </ul>
-        <div class="footer-top-wrap">
-          <button type="button" id="footer-top" class="footer-top-btn">Back to top ↑</button>
-        </div>
-      </div>
-    </div>
-    <div id="waveContainer" class="footer-wave-container" aria-hidden="true">
-      <div id="waveBars" class="footer-wave-bars"></div>
+    </section>
+  </div>
+  <footer class="ov-footer" id="landing-footer" aria-label="Overview footer">
+    <div class="ov-bound ov-footer-main">
+      <div class="ov-footer-identity"><img src="/web/assets/elevora-logo-dark.png" width="40" height="40" alt=""><span>Elevora</span></div>
+      <nav aria-label="Explore Elevora"><h2>Explore</h2><a href="#workspace" data-footer-page="workspace">Workspace</a><a href="#research" data-footer-page="research">Study results</a></nav>
+      <nav aria-label="Research materials"><h2>Research materials</h2><a href="/api/paper" target="_blank" rel="noopener">Read the paper ↗</a><a href="/api/study-files">Download source and results</a></nav>
+      <div class="ov-footer-end"><a href="#hero" id="footer-top">Back to top ↑</a><small>© 2026 Elevora</small></div>
     </div>
   </footer>
-
-  <div class="horizon-bg" id="horizon-bg" hidden aria-hidden="true">
-    <div class="horizon-sky"></div>
-    <div class="horizon-dome" id="horizon-dome"></div>
-  </div>
 
   <main id="workspace" hidden>
     <div id="status" role="status" aria-live="polite"></div>
     <section class="upload-card card" id="import-panel" aria-labelledby="import-heading">
       <div id="import-view" class="import-view">
-        <h2 id="import-heading" class="upload-heading">Import aerial imagery</h2>
+        <div class="import-masthead"><div>
+          <h1 id="import-heading" class="upload-heading">Import a scene</h1>
+          <p>Start with an aerial image. Add a matching coarse DSM for elevation in metres.</p>
+        </div><button type="button" class="studio-link" id="return-scene" hidden>Back to scene <span aria-hidden="true">↗</span></button></div>
         <form id="import-form">
-          <label class="drop-zone" id="image-drop">
-            <strong>Drop an aerial image here</strong>
-            <span class="button dark" aria-hidden="true">Select image</span>
-            <input name="image" type="file" accept=".png,.jpg,.jpeg,.webp,.tif,.tiff" required aria-label="Select aerial image" aria-describedby="image-formats">
-            <span id="image-formats">PNG, JPEG, WebP or TIFF</span>
+          <div class="image-picker">
+            <h2>Aerial image</h2>
+            <label class="drop-zone" id="image-drop">
+              <span class="photo-preview" id="photo-preview" aria-hidden="true"></span>
+              <svg class="drop-target" aria-hidden="true" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 12V5h7m14 0h7v7m0 12v7h-7m-14 0H4v-7M18 24V12m-5 5 5-5 5 5"/></svg>
+              <span class="drop-copy">
+                <strong id="drop-title">Drop an aerial image</strong>
+                <span id="image-formats">PNG, JPEG, WebP or TIFF</span>
+              </span>
+              <span class="browse-image" id="browse-caption" aria-hidden="true">Select image</span>
+              <input name="image" type="file" accept=".png,.jpg,.jpeg,.webp,.tif,.tiff" required aria-label="Select aerial image" aria-describedby="image-formats">
+            </label>
+            <div id="image-file-row" class="image-file-row" hidden>
+              <div class="image-file-info" role="status" aria-atomic="true">
+                <strong id="selected-image"></strong>
+                <span id="image-metadata"></span>
+              </div>
+              <button type="button" class="clear-image" id="clear-image" aria-label="Remove selected image" title="Remove selected image">Remove</button>
+            </div>
+          </div>
+          <div class="import-settings">
+          <h2>Reconstruction settings</h2>
+          <label class="file" for="depth-model">
+            <strong>Depth model</strong>
+            <select id="depth-model" name="depth_model" aria-describedby="depth-model-note">
+              <option value="auto" selected>Automatic for this upload</option>
+              <option value="small">Depth Anything V2 Small</option>
+              <option value="base">Depth Anything V2 Base · experimental</option>
+              <option value="fused">FusedSeg-HE · aerial height (experimental)</option>
+            </select>
+            <span id="depth-model-note">Automatic uses FusedSeg-HE for RGB height estimates when installed. Depth Anything V2 Small estimates relative depth or guides a coarse DSM.</span>
           </label>
-          <p id="selected-image" role="status"></p>
+          <label class="file" for="rgb-roof-mode">
+            <strong>RGB building outlines</strong>
+            <select id="rgb-roof-mode" name="rgb_roof_mode" aria-describedby="rgb-roof-note">
+              <option value="surroundings" selected>Separate roofs using visible boundaries</option>
+              <option value="local_rows">Also look for individual houses in pitched-roof rows (experimental)</option>
+              <option value="continuous">Keep continuous roofs together</option>
+            </select>
+            <span id="rgb-roof-note">Garden boundaries and cast shadows can help distinguish adjoining houses. A shared wall can be hidden in an aerial image.</span>
+          </label>
           <details class="import-options">
             <summary>Add a coarse DSM for metric elevation</summary>
             <label class="file"><strong>Coarse DSM</strong><span>Single-band elevation GeoTIFF, in metres</span><input name="coarse" type="file" accept=".tif,.tiff"></label>
+            <label class="file"><strong>Building footprints (optional)</strong><span>GeoJSON polygons for the buildings to model</span><input name="footprints" type="file" accept=".geojson,.json"></label>
+            <label class="file"><strong>Bare-earth terrain (optional)</strong><span>DTM GeoTIFF in metres, on the DSM vertical datum</span><input name="terrain" type="file" accept=".tif,.tiff"></label>
             <p class="description">Use north-up GeoTIFFs with the same projected metre CRS and at least 16 × 16 overlapping coarse cells.</p>
           </details>
           <p id="import-status" role="status" aria-live="polite"></p>
           <button class="button primary full" type="submit" id="import-button">Reconstruct scene</button>
+          </div>
         </form>
       </div>
-      <div id="reconstruct-stage" class="reconstruct-stage" hidden aria-live="polite">
-        <div id="reconstruct-orb" class="reconstruct-orb-host"></div>
+      <div id="reconstruct-stage" class="reconstruct-stage" hidden>
+        <div id="transfer-preview" aria-hidden="true" hidden></div>
+        <div class="transfer-details">
+          <strong id="reconstruct-status" role="status" aria-live="polite">Uploading image</strong>
+          <span id="reconstruct-file"></span>
+          <output id="transfer-count" for="image-transfer"></output>
+          <progress id="image-transfer" max="100" aria-label="File upload progress"></progress>
+        </div>
       </div>
     </section>
     <div id="scene-results" hidden>
-    <section class="heading">
-      <div><p class="section-tag" id="scene-kind"></p><h2 id="scene-title" class="scene-heading" tabindex="-1"></h2><p id="scene-description"></p></div>
-    </section>
-    <section class="kpis" aria-label="Scene measurements">
-      <div><span id="k0-label">Reconstructed contrast</span><strong id="k0">—</strong></div>
-      <div><span>Alternative contrast</span><strong id="k1">—</strong></div>
-      <div><span>Added terrain roughness</span><strong id="k2">—</strong></div>
-      <div><span>Coarse observations</span><strong id="k3">—</strong></div>
-    </section>
+    <div class="scene-summary">
+    <header class="heading scene-masthead">
+      <div><p id="scene-kind"></p><h1 id="scene-title" class="scene-heading" tabindex="-1"></h1><p id="scene-description"></p></div>
+      <button class="studio-link" type="button" id="scene-downloads">Scene downloads <span aria-hidden="true">↓</span></button>
+    </header>
+    <dl class="scene-stats" id="scene-stats" aria-label="Reconstruction summary"></dl>
+    </div>
+    <button type="button" id="mobile-reading" hidden>
+      <span><small id="mobile-reading-location"></small><strong id="mobile-reading-value"></strong></span>
+      <span class="mobile-reading-action">Inspect ↗</span>
+    </button>
     <div class="layout">
-      <section class="analysis card" aria-label="Surface viewer">
-        <div class="panel-title">
-          <h2>Surface viewer</h2>
-          <div class="segmented" aria-label="Viewer mode"><button data-mode="compare" class="chosen">Compare</button><button data-mode="rgb">Orthophoto</button><button data-mode="depth">Depth rank</button><button data-mode="mesh">3D</button></div>
+      <section class="analysis card surface-studio" id="surface-studio" aria-labelledby="viewer-title">
+        <header class="studio-header">
+          <h2 id="viewer-title">Surface viewer</h2>
+        <div class="segmented studio-modes" role="group" aria-label="Viewer mode">
+          <button type="button" data-mode="compare" class="chosen" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 5v14"/></svg>Compare</button>
+          <button type="button" data-mode="rgb" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m4 17 5-5 3 3 3-4 5 6"/><circle cx="8" cy="9" r="1"/></svg>Orthophoto</button>
+          <button type="button" data-mode="depth" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 8 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 18l9 4 9-4"/></svg>Depth rank</button>
+          <button type="button" data-mode="mesh" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Zm-9 5 9 5 9-5M12 12v10"/></svg>3D</button>
         </div>
+          <button class="studio-command" type="button" id="studio-expand" aria-pressed="false" aria-label="Expand surface viewer">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg><span>Expand</span>
+          </button>
+        </header>
+        <div class="studio-map-tools" id="studio-map-tools">
+          <div class="compare-tools" id="compare-tools" role="group" aria-label="Comparison layout">
+            <button type="button" data-compare-layout="side" aria-pressed="true" aria-controls="maps"><span class="compare-icon side-icon" aria-hidden="true"></span>Side by side</button>
+            <button type="button" data-compare-layout="swipe" aria-pressed="false" aria-controls="maps"><span class="compare-icon swipe-icon" aria-hidden="true"></span>Swipe</button>
+          </div>
+          <button class="studio-command" id="studio-loupe" type="button" aria-pressed="false" aria-controls="maps" aria-describedby="studio-loupe-help"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5 5m-13-10h6m-3-3v6"/></svg>3× loupe</button>
+          <span id="studio-grid" class="studio-grid" title="Reconstruction grid dimensions"></span>
+        </div>
+        <p id="studio-loupe-help" class="studio-loupe-help" hidden>Move across the map or tap to magnify. With the loupe button focused, use arrow keys to move and Home to centre.</p>
         <div class="maps" id="maps">
           <figure class="pane">
             <figcaption><span class="pane-icon" id="left-dot"></span><select id="left-layer" aria-label="Left surface"></select></figcaption>
@@ -216,20 +274,32 @@
             <figcaption><span class="pane-icon alternate" id="right-dot"></span><select id="right-layer" aria-label="Right surface"></select></figcaption>
             <div class="map" id="right-map" tabindex="0" aria-label="Right surface map"><img alt="" draggable="false"><div class="overlay"></div><div class="empty-map" hidden></div></div>
           </figure>
+          <div id="wipe-track" hidden>
+            <span class="wipe-line" aria-hidden="true"></span>
+            <div id="wipe-handle" role="slider" tabindex="0" aria-label="Left surface coverage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-valuetext="50 percent left surface" title="Drag to compare layers. Use arrow keys for finer adjustments.">
+              <span class="wipe-grip" aria-hidden="true"></span>
+            </div>
+          </div>
         </div>
         <section id="mesh-panel" hidden>
-          <div class="mesh-toolbar">
-            <select id="mesh-layer" aria-label="3D surface"></select>
-            <select id="mesh-texture" aria-label="Surface appearance" title="Slope-aware texture shades steep faces that are poorly visible from above.">
+          <div class="mesh-toolbar studio-mesh-options">
+            <label>Surface<select id="mesh-layer" aria-label="3D surface"></select></label>
+            <label>Texture<select id="mesh-texture" aria-label="Surface appearance" title="Slope-aware texture shades steep faces that are poorly visible from above.">
               <option value="slope-aware">Slope-aware texture</option>
               <option value="aerial">Original aerial drape</option>
-            </select>
-            <select id="foliage" aria-label="Geometry style"><option value="objects">Modeled trees &amp; buildings</option><option value="points">Canopy points</option><option value="surface">Continuous relief</option></select>
-            <button id="camera-mode" class="button secondary">Fly navigation</button><button id="reset-camera" class="button secondary">Reset view</button><label>Height scale <input id="exaggeration" type="range" min=".5" max="3" step=".1" value="1"></label>
+            </select></label>
+            <label>Geometry<select id="foliage" aria-label="Geometry style"><option value="objects">Vegetation &amp; buildings</option><option value="points">Canopy points</option><option value="surface">Continuous relief</option></select></label>
           </div>
-          <p id="mesh-datum" class="mesh-help" role="status" aria-live="polite"></p>
-          <div id="mesh-view"></div>
+          <div class="studio-mesh-stage">
+            <div id="mesh-view"></div>
+            <p id="mesh-loading" role="status" hidden>Preparing 3D surface…</p>
+          </div>
+          <div class="studio-camera">
+            <div class="studio-camera-actions"><button id="camera-mode" type="button" class="studio-command">Fly navigation</button><button id="reset-camera" type="button" class="studio-command">Reset view</button></div>
+            <label class="studio-height">Height scale <input id="exaggeration" type="range" min=".5" max="3" step=".1" value="1"><output for="exaggeration" id="studio-height-value">1.0×</output></label>
+          </div>
           <p class="mesh-help" id="mesh-help">Drag to orbit, right-drag to pan, and scroll to zoom.</p>
+          <p id="mesh-datum" class="mesh-help" role="status" aria-live="polite"></p>
         </section>
         <div class="legend" id="map-legend">
           <div><span class="spectrum"></span><small id="minimum">—</small><small id="maximum">—</small></div>
@@ -241,11 +311,37 @@
           <p id="canopy-note">Compare the surface with a canopy-reduced preview.</p>
         </div>
       </section>
-      <aside class="sidebar" aria-label="Audit and export">
-        <section class="card inspect" id="inspect">
+      <aside class="sidebar scene-console" aria-label="Scene tools">
+        <div class="console-top">
+          <h2>Scene tools</h2>
+          <div class="console-tabs" role="tablist" aria-label="Scene tools">
+            <button type="button" role="tab" id="tab-readings" aria-controls="tool-readings" aria-selected="true">Inspect</button>
+            <button type="button" role="tab" id="tab-audit" aria-controls="inspect" aria-selected="false" tabindex="-1">Audit</button>
+            <button type="button" role="tab" id="tab-files" aria-controls="tool-files" aria-selected="false" tabindex="-1">Export</button>
+          </div>
+        </div>
+        <div role="tabpanel" id="tool-readings" aria-labelledby="tab-readings" class="console-body">
+        <section class="measurements point-tool" aria-labelledby="point-heading">
+          <h2 id="point-heading">Point inspector</h2>
+          <button class="button secondary full" id="inspect-point">Choose point on image</button>
+          <p class="description" id="point-hint" role="status">Select a location to sample the reconstruction.</p>
+          <dl id="point-reading" aria-live="polite"></dl>
+          <div class="pin-tools" hidden id="pin-tools">
+            <button type="button" id="pin-point" class="studio-link">Pin reading</button>
+            <button type="button" id="unpin-point" class="studio-link" hidden>Clear pin</button>
+            <p id="pin-result" role="status"></p>
+          </div>
+        </section>
+        <section class="measurements scene-metadata" aria-labelledby="measurements-heading">
+          <h2 id="measurements-heading">Scene measurements</h2>
+          <dl id="scene-measurements" aria-live="polite"></dl>
+          <p class="description" id="relative-scale-note" hidden>Model scores are dimensionless.</p>
+        </section>
+        </div>
+        <section class="inspect console-body" id="inspect" role="tabpanel" aria-labelledby="tab-audit" hidden>
           <div class="panel-title"><h2>Contrast audit</h2><span id="audit-badge" class="badge">Ready</span></div>
-          <p class="description">Test a lower height difference between two regions while preserving the footprint means.</p>
           <div id="metric-tools">
+            <p class="description">Test a lower height difference between two regions while preserving the footprint means.</p>
             <label for="pair">Region pair</label>
             <select id="pair"></select>
             <button class="button secondary full" id="pick">Pick regions on map</button>
@@ -259,8 +355,8 @@
           </div>
           <p class="hint" id="relative-hint" hidden>Upload a matching coarse DSM with your RGB GeoTIFF to run a metric contrast audit.</p>
         </section>
-        <section class="card data">
-          <h2>Scene & exports</h2>
+        <section class="console-body" id="tool-files" role="tabpanel" aria-labelledby="tab-files" hidden>
+          <h2>Download scene files</h2>
           <p id="scene-meta" class="description"></p>
           <div id="exports"></div>
         </section>
@@ -268,34 +364,102 @@
     </div>
     </div>
   </main>
-  <main id="research" hidden>
-    <section class="heading"><div><p class="section-tag">EVALUATION</p><h2 class="scene-heading">Study results</h2><p>Published study metrics and reproducible artifacts for the frozen-model pipeline.</p></div><a class="button secondary" href="/api/paper" target="_blank" rel="noopener">Read the paper ↗</a></section>
-    <div class="research-grid">
-      <section class="card data"><h2>Dense elevation accuracy</h2><p class="description">Mean absolute error in metres. Each tile or window contributes equally.</p>
-        <table><thead><tr><th>Method</th><th>France · 18</th><th>France · 32</th><th>Netherlands · 32</th></tr></thead><tbody>
-          <tr><th>Bilinear</th><td>0.891</td><td>0.924</td><td>2.634</td></tr>
-          <tr><th>ATPRK</th><td>0.663</td><td>0.692</td><td>2.469</td></tr>
-          <tr><th>Four gains · five shifts</th><td>0.685</td><td>0.710</td><td>2.425</td></tr>
-        </tbody></table>
-        <p class="description">French inputs were simulated from their reference. The Dutch inputs and reference came from separate AHN survey campaigns on different dates.</p>
-      </section>
-      <section class="card data"><h2>Local contrast evaluation</h2><p class="description">Pooled AUC for ranking reference contrasts greater than 2 m.</p>
-        <table><thead><tr><th>Score</th><th>France · additional</th><th>Netherlands</th></tr></thead><tbody>
-          <tr><th>Roughness margin</th><td>0.869</td><td>0.932</td></tr><tr><th>Reconstructed contrast</th><td>0.882</td><td>0.972</td></tr>
-        </tbody></table>
-        <p class="description">The audit gives an inspectable alternative and its roughness cost, even when the reconstructed contrast ranks observed steps better.</p>
-      </section>
-      <section class="card data"><h2>Reproduce the study</h2><p class="description">The archive contains the reference implementation, observed and alternative surfaces for the worked example, and saved experiment tables.</p><a class="button dark" href="/api/study-files">Download source and results ↓</a></section>
-      <section class="card data"><h2>Scope</h2>
-        <ul class="evidence-list">
-          <li>ATPRK, the kriging baseline, was slightly more accurate in the French development tests (0.663 and 0.692 m versus 0.685 and 0.710 m).</li>
-          <li>The Dutch advantage over ATPRK is small (0.044 m) and rests on only four map sheets.</li>
-          <li>The French test simulates coarse data from the same reference raster, so it tests the numerical method and not real sensor differences.</li>
-          <li>The erasure margin is in metres and depends on knot spacing. It is <strong>not</strong> the probability of a physical height step.</li>
-          <li>It assumes optical imagery and known area-average inputs. Radar or bare-earth elevation inputs would need a different model.</li>
-        </ul>
-      </section>
+  <main id="research" hidden aria-labelledby="study-title">
+    <div class="study-sheet">
+      <header class="study-masthead heading">
+        <div class="study-lead">
+          <h1 id="study-title">Study results</h1>
+          <div class="study-introduction">
+            <p>How closely do reconstructed heights agree with the reference? Follow a line across the French study tile, then compare errors and local height steps across both countries.</p>
+            <div class="study-actions"><a href="#study-accuracy">Compare accuracy</a><a href="/api/paper" target="_blank" rel="noopener">Read the paper</a></div>
+          </div>
+        </div>
+        <figure class="study-profile" aria-labelledby="profile-title">
+          <figcaption class="profile-caption">
+            <span>FLAIR-HUB / France</span>
+            <h2 id="profile-title">Elevation profile</h2>
+            <p>The line crosses the two sample squares in the worked example. <span class="profile-instruction" hidden>Move the marker to read both surfaces at the same location.</span></p>
+          </figcaption>
+          <div class="profile-drawing">
+            <div class="profile-strip"><img src="/web/assets/study/french-transect.webp" loading="lazy" width="448" height="129" alt="Aerial image with the horizontal cross-section through the two French study regions."><span class="profile-track" aria-hidden="true"></span><i class="profile-marker" aria-hidden="true" hidden></i></div>
+            <div class="profile-series" hidden>
+              <div class="profile-plot"><canvas aria-hidden="true"></canvas><i class="profile-marker" aria-hidden="true"></i></div>
+              <input id="profile-station" type="range" min="0" max="447" step="1" value="104" aria-describedby="profile-values">
+              <div class="profile-axis" aria-hidden="true"><span>0 m</span><span>Distance along transect</span><span id="profile-span"></span></div>
+            </div>
+          </div>
+          <div id="profile-data" hidden>
+            <label class="profile-control" for="profile-station"><span>Distance along transect</span><output id="profile-distance" for="profile-station"></output></label>
+            <p id="profile-values"><span class="base-trace">Reconstruction <strong></strong></span><span class="alt-trace">Alternative <strong></strong></span></p>
+          </div>
+        </figure>
+      </header>
+      <div class="study-facts">
+        <div><strong>50</strong><span>French development tiles</span></div>
+        <div><strong>32</strong><span>Dutch holdout windows</span></div>
+        <div><strong>2 <small>m</small></strong><span>Local contrast cap</span></div>
+      </div>
+      <div class="research-grid">
+        <section class="study-accuracy study-block" id="study-accuracy" aria-labelledby="accuracy-title">
+          <header class="study-section-heading"><h2 id="accuracy-title">Dense elevation accuracy</h2><p class="study-intro">Mean absolute error measures the average distance from the reference elevation. Each tile or window contributes equally within its cohort. Lower values mean closer agreement.</p></header>
+          <div class="study-accuracy-body"><div id="accuracy-explorer" hidden>
+            <fieldset class="cohort-selector"><legend>Evaluation cohort</legend></fieldset>
+            <div class="accuracy-plot">
+              <div class="accuracy-plot-head"><span>Mean absolute error</span><span>Metres</span></div>
+              <div class="accuracy-canvas"><canvas id="accuracy-chart" role="img" aria-label="Mean absolute error by reconstruction method"></canvas></div>
+            </div>
+            <p class="accuracy-readout" aria-live="polite" aria-atomic="true">Lowest of the three methods <strong id="accuracy-lowest"></strong></p>
+          </div>
+          <details class="accuracy-values" open><summary>MAE for the three plotted methods</summary>
+            <table id="accuracy-table" aria-label="Mean absolute error in metres by method and cohort"><thead><tr><th scope="col">Method</th><th scope="col">France · 18</th><th scope="col">France · 32</th><th scope="col">Netherlands · 32</th></tr></thead><tbody>
+              <tr><th scope="row">Bilinear</th><td>0.891</td><td>0.924</td><td>2.634</td></tr>
+              <tr><th scope="row">ATPRK</th><td>0.663</td><td>0.692</td><td>2.469</td></tr>
+              <tr><th scope="row">Four gains · five shifts</th><td>0.685</td><td>0.710</td><td>2.425</td></tr>
+            </tbody></table>
+          </details></div>
+        </section>
+        <section class="study-features study-block" aria-labelledby="feature-title"><h2 id="feature-title">Local contrast audit</h2>
+          <p class="study-intro">Each mark represents one region pair. For reconstructed steps above 2 m, the audit tested whether a second surface could meet the cap.</p>
+          <div id="audit-explorer" hidden>
+            <fieldset class="cohort-selector" id="audit-cohorts"><legend>Audit region</legend>
+              <label><input type="radio" name="audit-country" value="0" checked><span>France</span></label><label><input type="radio" name="audit-country" value="1"><span>Netherlands</span></label>
+            </fieldset>
+            <div class="audit-graphic" aria-hidden="true"></div>
+            <ul class="audit-key" aria-live="polite" aria-atomic="true">
+              <li><i class="audit-yes"></i><span>Alternative met the cap</span><strong></strong></li>
+              <li><i class="audit-no"></i><span>Cap infeasible in this model</span><strong></strong></li>
+              <li><i class="audit-under"></i><span>Reconstructed step already ≤ 2 m</span><strong></strong></li>
+            </ul>
+          </div>
+          <details class="accuracy-values" id="feature-source" open><summary>All audit counts</summary><table id="feature-counts"><thead>
+            <tr><th scope="col">Region pairs</th><th scope="col">France</th><th scope="col">Netherlands</th></tr></thead><tbody>
+            <tr><th scope="row">Selected</th><td>200</td><td>128</td></tr><tr><th scope="row">Reconstructed step &gt; 2 m</th><td>169</td><td>72</td></tr>
+            <tr><th scope="row">Alternative met the cap</th><td>146</td><td>67</td></tr><tr><th scope="row">Cap infeasible in this model</th><td>23</td><td>5</td></tr>
+          </tbody></table></details>
+        </section>
+        <section class="study-rank study-block" aria-labelledby="rank-title">
+          <div><h2 id="rank-title">Ranking measured height steps</h2>
+            <p class="study-intro">The reconstructed contrast ranked reference steps above 2 m more accurately in both countries. The erasure margin measures the extra roughness needed to meet the cap.</p></div>
+          <table aria-label="Pooled area under the receiver operating characteristic curve for detecting reference steps greater than two metres"><caption>Pooled area under the ROC curve</caption>
+            <thead><tr><th scope="col">Score</th><th scope="col">France · additional 32</th><th scope="col">Netherlands</th></tr></thead>
+            <tbody><tr><th scope="row">Erasure margin</th><td>0.869</td><td>0.932</td></tr>
+            <tr><th scope="row">Reconstructed contrast</th><td>0.882</td><td>0.972</td></tr></tbody>
+          </table>
+        </section>
+        <section class="study-scope study-block" aria-labelledby="scope-title"><h2 id="scope-title">Reading the results</h2>
+          <details open><summary>French development data</summary><p>Both French subsets used coarse inputs derived from the same reference raster. ATPRK had the lowest error of the three plotted methods in each subset. On the additional 32 tiles, the four-gain fit at fixed alignment achieved 0.679 m. These tests isolate reconstruction at known alignment.</p></details>
+          <details><summary>Dutch geographic holdout</summary><p>The coarse input and fine reference came from separate AHN flights. The four-gain fit improved on ATPRK by 0.044 m on average across 32 windows. Only four map sheets contributed, and changes between flights can affect the errors.</p></details>
+          <details><summary>Meaning of the erasure margin</summary><p>The margin is a roughness cost in metres and depends on the terrain knot spacing. An infeasible cap applies to the selected surface family. Estimating the probability of a physical step would require a separate statistical model.</p></details>
+          <details><summary>Measurement assumptions</summary><p>The reconstruction uses optical imagery and coarse footprint averages. Radar returns or bare-earth elevations require a different observation model.</p></details>
+        </section>
+        <section class="study-resources study-block" aria-labelledby="resources-title"><h2 id="resources-title">Reproduce the study</h2>
+          <p>Read the protocol and rerun the worked example using the archived surfaces and experiment tables.</p>
+          <a href="/api/paper" target="_blank" rel="noopener"><span>Research paper</span><small>PDF</small></a>
+          <a href="/api/study-files" download><span>Source and results</span><small>ZIP</small></a>
+        </section>
+      </div>
     </div>
   </main>
+  <script type="module" src="/web/research-chart.js"></script>
 </body>
 </html>

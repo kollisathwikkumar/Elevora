@@ -1,22 +1,32 @@
 """Decode aerial imagery, preserve the observation support, and run frozen inference."""
 import io
+import json
 import os
 from pathlib import Path
 from threading import Lock
 
+import cv2
 import numpy as np
 from PIL import Image, ImageOps
 import rasterio
 from rasterio.crs import CRS
 from rasterio.enums import Resampling
+from rasterio.env import set_proj_data_search_path
 from rasterio.errors import RasterioError
 from rasterio.io import MemoryFile
 from rasterio.transform import from_bounds
-from rasterio.warp import reproject
+from rasterio.features import rasterize
+from rasterio.fill import fillnodata
+from rasterio.warp import reproject, transform_geom
 from rasterio.windows import Window, from_bounds as source_window
 
-MODEL = "depth-anything/Depth-Anything-V2-Small-hf"
-REVISION = "5426e4f0f36572d16453bbda7a8389317b1bef99"
+from prepare_fused import MODEL as FUSED_MODEL, REVISION as FUSED_REVISION
+
+DEPTH_MODELS = {
+    "fused": ("Furkangultekin/FusedHE (DFC2023)", FUSED_REVISION),
+    "small": ("depth-anything/Depth-Anything-V2-Small-hf", "5426e4f0f36572d16453bbda7a8389317b1bef99"),
+    "base": ("depth-anything/Depth-Anything-V2-Base-hf", "b1958afc87fb45a9e3746cb387596094de553ed8"),
+}
 SIZE = 512
 TEXTURE_LIMIT = 4096
 Image.MAX_IMAGE_PIXELS = 80_000_000
@@ -29,6 +39,7 @@ wheel_proj = Path(rasterio.__file__).parent / "proj_data"
 if (wheel_proj / "proj.db").is_file():
     os.environ["PROJ_DATA"] = str(wheel_proj)
     os.environ["PROJ_LIB"] = str(wheel_proj)
+    set_proj_data_search_path(str(wheel_proj))
 
 
 def cache_dir():
@@ -36,26 +47,86 @@ def cache_dir():
     return str(drive / "ElevationStudioCache" / "huggingface" / "hub") if drive.exists() else None
 
 
-def infer(rgb):
+def fused_score(rgb, torch, model, device):
+    # The published inference loader reads OpenCV colour order and scales by 255.
+    pixels = torch.from_numpy(np.ascontiguousarray(rgb[..., ::-1])).permute(2, 0, 1)
+    image = pixels[None].to(device=device, dtype=torch.float32) / 255.
+    h, w = rgb.shape[:2]
+    image = torch.nn.functional.pad(image, (0, max(0, 512-w), 0, max(0, 512-h)))
+    height, width = image.shape[-2:]
+    sums = image.new_zeros((height, width))
+    counts = torch.zeros_like(sums)
+
+    def starts(length):
+        return [*range(0, length-512, 312), length-512]
+
+    for y in starts(height):
+        for x in starts(width):
+            window = (slice(y, y+512), slice(x, x+512))
+            result = model(image[..., window[0], window[1]])[0, 0]
+            sums[window] += result
+            counts[window] += 1
+    score = (sums[:h, :w] / counts[:h, :w])[None, None]
+    return torch.nn.functional.interpolate(score, size=(SIZE, SIZE), mode="bilinear",
+                                           align_corners=False)[0, 0].cpu().numpy()
+
+
+def infer(rgb, variant="small"):
     global backend
     with model_lock:
-        if backend is None:
+        if backend is None or backend[0] != variant:
             import torch
-            from transformers import AutoImageProcessor, AutoModelForDepthEstimation
 
+            backend = None
+            checkpoint, revision = DEPTH_MODELS[variant]
             device = "cuda" if torch.cuda.is_available() else "cpu"
-            options = {"revision": REVISION, "cache_dir": cache_dir()}
-            processor = AutoImageProcessor.from_pretrained(MODEL, **options)
-            model = AutoModelForDepthEstimation.from_pretrained(MODEL, **options).to(device).eval()
-            backend = (torch, processor, model, device)
-        torch, processor, model, device = backend
+            if variant == "fused":
+                if not FUSED_MODEL.is_file():
+                    raise ValueError("Prepare the optional checkpoint first with python prepare_fused.py (see README).")
+                processor = None
+                model = torch.jit.load(str(FUSED_MODEL), map_location=device).eval()
+            else:
+                from transformers import AutoImageProcessor, AutoModelForDepthEstimation
+
+                options = {"revision": revision, "cache_dir": cache_dir()}
+                processor = AutoImageProcessor.from_pretrained(checkpoint, **options)
+                model = AutoModelForDepthEstimation.from_pretrained(checkpoint, **options).to(device).eval()
+            backend = (variant, torch, processor, model, device)
+        _, torch, processor, model, device = backend
         with torch.inference_mode():
+            if variant == "fused":
+                return fused_score(rgb, torch, model, device)
             batch = processor(images=rgb, return_tensors="pt").to(device)
             score = model(**batch).predicted_depth[:, None]
             score = torch.nn.functional.interpolate(
                 score, size=(SIZE, SIZE), mode="bicubic", align_corners=False
             )
         return score[0, 0].cpu().numpy()
+
+
+def infer_rgb_height(rgb):
+    """Estimate metres above ground from aerial RGB using the frozen FusedSeg-HE prior."""
+    height, width = rgb.shape[:2]
+    accumulated = np.zeros((SIZE, SIZE), dtype="float32")
+    # Resample by image extent so resizing the same PNG does not redefine the
+    # apparent scene scale. The two context sizes cover different roof sizes.
+    for long_edge in (160, 256):
+        factor = long_edge / max(height, width)
+        rows = max(1, round(height * factor))
+        cols = max(1, round(width * factor))
+        interpolation = cv2.INTER_AREA if factor <= 1 else cv2.INTER_LINEAR
+        view = cv2.resize(rgb, (cols, rows), interpolation=interpolation)
+        top, left = (SIZE - rows) // 2, (SIZE - cols) // 2
+        tile = cv2.copyMakeBorder(view, top, SIZE-rows-top, left, SIZE-cols-left,
+                                  cv2.BORDER_REFLECT_101)
+        # The native estimator responds differently to the orientation of a roof
+        # and its shadows. Align each predicted field before averaging heights.
+        for turns in range(4):
+            prediction = infer(np.rot90(tile, turns), "fused")
+            aligned = np.rot90(prediction, -turns)
+            interior = aligned[top:top+rows, left:left+cols]
+            accumulated += cv2.resize(interior, (SIZE, SIZE), interpolation=cv2.INTER_LINEAR)
+    return accumulated / 8
 
 
 def rgb_image(payload):
@@ -83,6 +154,54 @@ def rgb_image(payload):
 
 def projected(crs):
     return bool(crs and crs.is_projected and crs.linear_units_factor[1] == 1.0)
+
+
+def footprint_grid(payload, geo):
+    """Rasterize XY outlines only. Feature properties and vertex elevations are unused."""
+    try:
+        document = json.loads(payload)
+        if document["type"] != "FeatureCollection":
+            raise ValueError()
+        source = document.get("crs", {}).get("properties", {}).get("name", "EPSG:4326")
+        features = []
+        for index, feature in enumerate(document["features"], 1):
+            geometry = feature["geometry"]
+            if geometry["type"] not in {"Polygon", "MultiPolygon"}:
+                raise ValueError()
+            features.append((transform_geom(source, geo["crs"], geometry), index))
+        if not features:
+            raise ValueError()
+        grid = rasterize(features, out_shape=(SIZE, SIZE), dtype="int32",
+                         transform=from_bounds(*geo["bounds"], SIZE, SIZE))
+    except (ValueError, TypeError, KeyError, AttributeError, RasterioError) as error:
+        raise ValueError("Use a GeoJSON FeatureCollection of building polygons with a valid CRS.") from error
+    if not grid.any():
+        raise ValueError("The building footprints do not intersect the selected reconstruction window.")
+    return grid
+
+
+def terrain_grid(payload, geo):
+    target = np.full((SIZE, SIZE), np.nan, dtype="float32")
+    try:
+        with MemoryFile(payload) as mem, mem.open() as src:
+            if src.driver != "GTiff" or src.count != 1 or not src.crs:
+                raise ValueError("Use a georeferenced, single-band bare-earth GeoTIFF.")
+            reproject(rasterio.band(src, 1), target, dst_crs=geo["crs"],
+                      dst_transform=from_bounds(*geo["bounds"], SIZE, SIZE),
+                      dst_nodata=np.nan, resampling=Resampling.bilinear)
+            target = target * src.scales[0] + src.offsets[0]
+    except RasterioError as error:
+        raise ValueError("The bare-earth terrain GeoTIFF could not be read.") from error
+    valid = np.isfinite(target)
+    if not valid.all():
+        if valid.mean() < .25:
+            raise ValueError("Too little bare-earth terrain coverage in the selected window.")
+        # Survey DTMs can omit ground hidden under roofs. Limit interpolation
+        # to one quarter of the displayed window, never across an entire scene.
+        target = fillnodata(target, mask=valid.astype("uint8"), max_search_distance=SIZE//4)
+        if not np.isfinite(target).all():
+            raise ValueError("A gap in the terrain exceeds the supported interpolation distance.")
+    return target
 
 
 def metric_window(rgb_bytes, coarse_bytes):

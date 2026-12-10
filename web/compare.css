@@ -1,0 +1,125 @@
+/* The two maps keep identical geometry when their visible portions are clipped. */
+.map { touch-action: manipulation; }
+.compare-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  background: #f6f8fa;
+  border-bottom: 1px solid var(--line);
+}
+.compare-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #4c5965;
+  font-size: 12px;
+  font-weight: 650;
+}
+.compare-tools button:hover { background: #e8edf0; }
+.compare-tools button[aria-pressed="true"] {
+  color: #17252b;
+  background: #fff;
+  border-color: #bac8cc;
+  box-shadow: 0 1px 2px #0e253012;
+}
+.compare-icon {
+  display: inline-block;
+  width: 16px;
+  height: 12px;
+  position: relative;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+.compare-icon::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  border-left: 1.5px solid currentColor;
+}
+.swipe-icon::after { top: -4px; bottom: -4px; }
+.maps.is-wipe {
+  --wipe-width: min(100%, calc(70vh * var(--map-ratio, 1)));
+  --wipe-width: min(100%, calc(70svh * var(--map-ratio, 1)));
+  --wipe-position: 50%;
+  background: #282927;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto auto;
+  gap: 0;
+}
+.maps.is-wipe .pane { display: contents; }
+.maps.is-wipe figcaption { grid-row: 1; padding: 0 0 8px; }
+.maps.is-wipe .pane:first-child figcaption { grid-column: 1; padding-right: 4px; }
+.maps.is-wipe .pane:nth-child(2) figcaption { grid-column: 2; justify-content: flex-end; }
+.maps.is-wipe .pane select { max-width: calc(100% - 15px); }
+.maps.is-wipe .map,
+#wipe-track {
+  grid-area: 2 / 1 / 3 / -1;
+  width: var(--wipe-width);
+  justify-self: center;
+}
+.maps.is-wipe #left-map { clip-path: inset(0 calc(100% - var(--wipe-position)) 0 0); }
+.maps.is-wipe #right-map { clip-path: inset(0 0 0 var(--wipe-position)); }
+.maps.is-wipe .map:focus-visible .overlay { box-shadow: inset 0 0 0 3px white; }
+#wipe-track { pointer-events: none; position: relative; z-index: 1; }
+.wipe-line {
+  position: absolute;
+  inset-block: 0;
+  left: var(--wipe-position);
+  width: 2px;
+  transform: translateX(-50%);
+  background: #fff;
+  box-shadow: 0 0 0 1px #13202680;
+}
+#wipe-handle {
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  position: absolute;
+  left: clamp(min(22px, 50%), var(--wipe-position), max(50%, calc(100% - 22px)));
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  cursor: ew-resize;
+}
+.wipe-grip {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: #fff;
+  color: var(--bench-ink);
+  border: 1px solid #21363c3d;
+  box-shadow: 0 3px 14px #0d191c60;
+}
+.wipe-grip::before, .wipe-grip::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: rotate(45deg);
+}
+.wipe-grip::after { transform: rotate(225deg); }
+#wipe-handle:focus-visible { outline: 0; }
+#wipe-handle:focus-visible .wipe-grip { outline: 3px solid var(--bench-accent); outline-offset: 1px; }
+@media (prefers-reduced-motion: no-preference) {
+  .wipe-grip { transition: transform .15s ease; }
+  #wipe-handle:is(:hover, :active, :focus-visible) .wipe-grip { transform: scale(1.03); }
+}
+@media (pointer: coarse) {
+  .compare-tools button { min-height: 44px; }
+}

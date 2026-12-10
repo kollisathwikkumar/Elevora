@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
 import app as elev_app
 from imagery import metric_window, rgb_image
 from solver import MetricFit, SIZE, kriging
+from scene_objects import scene_objects
 
 
 def make_png_bytes(width=128, height=128):
@@ -112,6 +113,87 @@ class ElevoraTestSuite(unittest.TestCase):
         with self.assertRaises(ValueError):
             metric_window(rgb_small, dsm_small)
 
+    def test_land_cover_classes_reach_distinct_scene_layers(self):
+        from unittest.mock import patch
+        from canopy import vegetation_masks
+
+        rgb = np.full((64, 64, 3), [50, 130, 50], dtype="uint8")
+        probabilities = np.zeros((13, 64, 64), dtype="float32")
+        probabilities[10] = 1
+        for region, cls in [(np.s_[6:22, 8:24], 6), (np.s_[36:44, 34:42], 8)]:
+            probabilities[10][region] = 0
+            probabilities[cls][region] = 1
+        with patch("canopy.segment", return_value=probabilities[:, :, ::-1]):
+            trees, shrubs, grass = vegetation_masks(rgb, probabilities)
+        empty = np.zeros_like(grass)
+        relief = trees.astype(float) * 10 + shrubs * 2
+        obj, removed = scene_objects(rgb, (trees, grass, grass, empty), trees, relief, shrubs, grass)
+        self.assertEqual([tree["height"] for tree in obj["trees"]], [10])
+        self.assertEqual([shrub["height"] for shrub in obj["shrubs"]], [2])
+        self.assertEqual(obj["grass_fraction"], grass.mean())
+        np.testing.assert_array_equal(removed, trees | shrubs)
+
+    def test_building_edges_follow_two_roofs_across_a_raised_gap(self):
+        roof = np.zeros((96, 96), bool)
+        roof[12:80, 12:46] = True
+        roof[12:80, 50:83] = True
+        roof[30:48, 21:37] = False  # visible courtyard
+        rgb = np.full((*roof.shape, 3), 45, dtype=np.uint8)
+        rgb[roof] = (180, 145, 135)
+        from scipy.ndimage import binary_erosion, binary_dilation
+        seeds = binary_erosion(roof, iterations=2)
+        relief = binary_dilation(roof, iterations=5).astype(float)
+        empty = np.zeros_like(roof)
+        objects, outline = scene_objects(rgb, (empty, empty, empty, seeds), empty, relief)
+        self.assertEqual(len(objects["buildings"]), 2)
+        self.assertEqual(sorted(len(b["rings"]) for b in objects["buildings"]), [1, 2])
+        iou = np.sum(roof & outline.astype(bool)) / np.sum(roof | outline.astype(bool))
+        self.assertGreater(iou, .97)
+
+    def test_context_reconnects_split_roof_without_creating_isolated_building(self):
+        from unittest.mock import patch
+        from canopy import roof_cover
+        from scene_objects import building_at
+
+        rgb = np.full((96, 96, 3), 120, dtype="uint8")
+        native = np.zeros((13, 96, 96), dtype="float32")
+        native[3] = 1
+        native[1, 20:70, 12:32] = 1
+        native[1, 20:70, 42:62] = 1
+        native[3] -= native[1]
+        overview = np.zeros((13, 48, 48), dtype="float32")
+        overview[1, 10:35, 6:31] = 1
+        overview[1, 38:46, 38:46] = 1
+        with patch("canopy.segment", return_value=overview):
+            cover = roof_cover(rgb, native, native)
+        self.assertTrue(cover[3][40, 36])
+        self.assertFalse(cover[3][84, 84])
+        height = np.where(cover[3], 6., 0.)
+        height[23:30, 16:24] = 12.
+        objects, _ = scene_objects(rgb, cover, np.zeros_like(height, dtype=bool), height)
+        buildings = objects["buildings"]
+        self.assertEqual(len(buildings), 1)
+        self.assertEqual(building_at(buildings, 36, 40)['height'], 6.)
+        self.assertIsNone(building_at(buildings, 84, 84))
+
+    def test_touching_mapped_roofs_keep_ids_heights_and_courtyard(self):
+        from scene_objects import mapped_buildings, building_at
+        ids = np.zeros((64, 64), dtype="int32")
+        ids[8:56, 8:32] = 1
+        ids[8:56, 32:56] = 2
+        ids[20:30, 15:25] = 0
+        height = np.choose(ids, [0., 5., 9.])
+        height[8:22, 32:56] = 17.
+        buildings, _ = mapped_buildings(ids, height)
+        self.assertEqual([b["footprint_id"] for b in buildings], [1, 2])
+        self.assertEqual(building_at(buildings, 26, 42)['height'], 5.)
+        self.assertEqual(building_at(buildings, 45, 12)['height'], 9.)
+        self.assertIsNone(building_at(buildings, 20, 24))
+        canopy = ids == 2
+        buildings, painted = mapped_buildings(ids, height, canopy, ids == 1)
+        self.assertIsNone(building_at(buildings, 45, 12)["height"])
+        self.assertEqual(painted[12, 45], 0)
+
     def test_solver_and_atprk_zero_nugget_resilience(self):
         rng = np.random.default_rng(123)
         score = rng.uniform(0, 10, (SIZE, SIZE)).astype("float32")
@@ -139,6 +221,12 @@ class ElevoraTestSuite(unittest.TestCase):
         scene = res.get_json()
         sid = scene["id"]
         self.assertTrue(scene["metric"])
+        self.assertEqual(scene["measurements"]["coarse_count"], 196)
+        self.assertEqual(scene["measurements"]["working_size"], [SIZE, SIZE])
+        self.assertNotIn("score_percentiles", scene["measurements"])
+        reading = self.client.get(f"/api/scene/{sid}/point?row=31&col=107").get_json()
+        self.assertEqual(reading["elevation"], elev_app.sessions[sid].fit.base[31, 107])
+        self.assertIsNone(reading["above_ground"])
 
         ctrl = self.client.post(f"/api/scene/{sid}/controls")
         self.assertEqual(ctrl.status_code, 200)
@@ -174,11 +262,27 @@ class ElevoraTestSuite(unittest.TestCase):
 
         ok = self.client.post(
             "/api/scene",
-            data={"image": (io.BytesIO(make_png_bytes()), "sample.png")},
+            data={"image": (io.BytesIO(make_png_bytes(144, 96)), "sample.png")},
             content_type="multipart/form-data",
         )
         self.assertEqual(ok.status_code, 200)
-        self.assertFalse(ok.get_json()["metric"])
+        scene = ok.get_json()
+        self.assertFalse(scene["metric"])
+        self.assertIsNone(scene["audit"])
+        path = '/api/scene/' + scene['id'] + '/point'
+        self.assertEqual(self.client.get(path+'?row=512&col=0').status_code, 400)
+        self.assertEqual(self.client.get(path+'?row=1').status_code, 400)
+        reading = self.client.get(path+'?row=0&col=511').get_json()
+        self.assertIsNone(reading["elevation"])
+        self.assertEqual(reading["depth_rank"], elev_app.sessions[scene["id"]].rank[0, 511])
+        stats = scene["measurements"]
+        self.assertEqual(stats["source_size"], [144, 96])
+        self.assertEqual(stats["working_size"], [SIZE, SIZE])
+        self.assertNotIn("coarse_count", stats)
+        np.testing.assert_allclose(
+            stats["score_percentiles"],
+            np.percentile(elev_app.sessions[scene["id"]].score, [5, 95]),
+        )
 
 
 if __name__ == "__main__":

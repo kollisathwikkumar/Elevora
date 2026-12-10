@@ -26,7 +26,22 @@ function leafTexture() {
 
 function buildings(group,items,coord,zScale,photo,side,storey) {
   const roofs=[], uv=[], walls=[], colors=[], facadeUv=[];
+  const touching = new Map();
+  const edgeKey = (groupId, a, b) => {
+    const ends = [a.join(','), b.join(',')].sort();
+    return [groupId, ...ends].join('/');
+  };
+  for (const item of items) {
+    if (item.attached_group == null || item.height == null) continue;
+    for (const ring of item.rings) ring.forEach((point,j) => {
+      const key = edgeKey(item.attached_group, point, ring[(j+1)%ring.length]);
+      const neighbours = touching.get(key) || [];
+      neighbours.push(item);
+      touching.set(key, neighbours);
+    });
+  }
   for(const item of items){
+    if(item.height == null) continue;
     const rings=item.rings.map(r=>r.map(([x,y])=>new T.Vector2(x,y)));
     const triangles=T.ShapeUtils.triangulateShape(rings[0],rings.slice(1)), verts=rings.flat();
     const h=item.height*zScale;
@@ -36,14 +51,21 @@ function buildings(group,items,coord,zScale,photo,side,storey) {
     }
     for(const ring of rings) for(let j=0;j<ring.length;j++){
       const a=ring[j],b=ring[(j+1)%ring.length];
+      let base=0;
+      if (item.attached_group != null) {
+        const neighbours = touching.get(edgeKey(item.attached_group, a.toArray(), b.toArray()));
+        const adjacent = neighbours?.find(other => other !== item);
+        if (adjacent) base = adjacent.height*zScale;
+      }
+      if (base >= h) continue;
       const [ax,az]=coord(a.x,a.y),[bx,bz]=coord(b.x,b.y);
       const angle=Math.atan2(bz-az,bx-ax);
       const tone=.54+.14*Math.cos(angle+.7);
       const bays=Math.max(1,Math.round(Math.hypot(bx-ax,bz-az)/(storey*1.55)));
-      for(const [x,y,z] of [[ax,0,az],[ax,h,az],[bx,h,bz],[ax,0,az],[bx,h,bz],[bx,0,bz]]){
+      for(const [x,y,z] of [[ax,base,az],[ax,h,az],[bx,h,bz],[ax,base,az],[bx,h,bz],[bx,base,bz]]){
         walls.push(x,y,z);
         const t=tone*(y===0?.74:1);colors.push(t*.98,t*.95,t*.89);
-        facadeUv.push(x===ax && z===az ? 0 : bays,y===0 ? 0 : floors);
+        facadeUv.push(x===ax && z===az ? 0 : bays, y/h*floors);
       }
     }
   }
@@ -73,7 +95,7 @@ function buildings(group,items,coord,zScale,photo,side,storey) {
   mesh(walls,'color',colors,3,facade).setAttribute('bayUv',new T.Float32BufferAttribute(facadeUv,2));
 }
 
-function vegetation(group,items,coord,zScale,dx,dz){
+function vegetation(group,items,coord,zScale,dx,dz,shrub=false){
   if(!items.length)return;
   const limbs=[], sprays=[], shadowMatrices=[];
   const temp=new T.Object3D(), up=new T.Vector3(0,1,0), color=new T.Color();
@@ -85,10 +107,12 @@ function vegetation(group,items,coord,zScale,dx,dz){
   }
   for(const item of items){
     const rand=randomSource(1+item.x*521+item.y);
-    const [x,z]=coord(item.x,item.y),h=item.height*zScale;
+    const [x,z]=coord(item.x,item.y);
     const rx=item.rx*dx,rz=item.ry*dz;
+    // Limit shrub display height to its patch width. The sampled relief stays in the data.
+    const h=shrub ? Math.min(item.height*zScale, 1.2*Math.min(rx,rz)) : item.height*zScale;
     const trunk=Math.min(h*.039,Math.min(rx,rz)*.105);
-    const crownBase=h*(.22+.08*rand());
+    const crownBase=shrub ? .04*h : h*(.22+.08*rand());
     const root=new T.Vector3(x,0,z), fork=new T.Vector3(x+rx*.08,crownBase,z-rz*.05);
     branch(root,fork,trunk);
     const [r,g,b]=item.color.map(c=>c/255);
@@ -98,7 +122,7 @@ function vegetation(group,items,coord,zScale,dx,dz){
     for(let k=0;k<13;k++){
       const t=(k+.5)/13, angle=k*2.39996+rand()*.5;
       const width=Math.sqrt(1-Math.pow((t-.43)/.67,2))*.72;
-      const end=new T.Vector3(x+rx*width*Math.cos(angle),h*(.41+.52*t),z+rz*width*Math.sin(angle));
+      const end=new T.Vector3(x+rx*width*Math.cos(angle),h*((shrub ? .14 : .41)+(shrub ? .76 : .52)*t),z+rz*width*Math.sin(angle));
       const elbow=fork.clone().lerp(end,.54);elbow.y-=h*.06;
       branch(fork,elbow,trunk*(.36+.11*(1-t)));branch(elbow,end,trunk*.22);
       clusters.push(end);
@@ -141,5 +165,6 @@ export function buildObjects(data,geo,relative,photo,ground) {
   sun.position.set(-1,2,.7);group.add(sky,sun);
   buildings(group,data.buildings,coord,scale,photo,side,relative ? .032 : 3.4/span);
   vegetation(group,data.trees,coord,scale,width/side,depth/side);
+  vegetation(group,data.shrubs || [],coord,scale,width/side,depth/side,true);
   return group;
 }

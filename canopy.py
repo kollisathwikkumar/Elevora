@@ -7,6 +7,7 @@ from threading import Lock
 from urllib.request import urlopen
 
 import numpy as np
+import cv2
 from scipy.ndimage import binary_dilation, binary_propagation, distance_transform_edt, gaussian_filter
 
 REPO = "https://huggingface.co/alanoix/segformer_b0_flair_one"
@@ -73,9 +74,42 @@ def land_cover(probabilities):
     return canopy, anchors, ground, structures
 
 
-def woody_footprint(rgb, probabilities):
+def roof_cover(rgb, original, mirrored, pixel_size=None):
+    """Use a wider field of view to reconnect sections of the same roof."""
+    # At survey resolutions close to the 20 cm training imagery, another
+    # downsampling pass can collapse a row of small buildings into one roof.
+    if pixel_size is not None and pixel_size >= .15:
+        return land_cover(original)
+    canopy, anchors, ground, seeds = land_cover((original + mirrored) * .5)
+    if not seeds.any():
+        return canopy, anchors, ground, seeds
+    height, width = seeds.shape
+    overview = cv2.resize(rgb, (max(32, width//2), max(32, height//2)), interpolation=cv2.INTER_AREA)
+    probability = cv2.resize(segment(overview)[1], (width, height), interpolation=cv2.INTER_LINEAR)
+    candidates = (probability >= .65) & ~canopy
+    # Require native-scale evidence in each overview region. An isolated
+    # coarse prediction cannot introduce a new building.
+    count, regions = cv2.connectedComponents(candidates.astype("uint8"))
+    area = np.bincount(regions.ravel(), minlength=count)
+    overlap = np.bincount(regions[seeds], minlength=count)
+    # The wide-context pass is for large fragmented roofs. Separate small
+    # houses can collapse into a single patch at half resolution.
+    _, native = cv2.connectedComponents(seeds.astype("uint8"))
+    supported = np.zeros(count, dtype=bool)
+    for idx in np.flatnonzero((area >= .025 * seeds.size) & (overlap >= .18 * area)):
+        if idx == 0:
+            continue
+        pieces = np.bincount(native[regions == idx])[1:]
+        supported[idx] = np.count_nonzero(pieces >= max(24, .015 * area[idx])) >= 2
+    supported[0] = False
+    roofs = seeds | supported[regions]
+    return canopy, anchors & ~roofs, ground, roofs
+
+
+def vegetation_masks(rgb, probabilities, mirrored=None):
     """Average tree evidence across two orientations; admit shrubs by agreement."""
-    mirrored = segment(rgb[:, ::-1])[:, :, ::-1]
+    if mirrored is None:
+        mirrored = segment(rgb[:, ::-1])[:, :, ::-1]
     trees = .5 * (probabilities[6:8].sum(axis=0) + mirrored[6:8].sum(axis=0))
     brush = np.minimum(probabilities[8], mirrored[8])
     roof = np.maximum(probabilities[1], mirrored[1])
@@ -86,7 +120,9 @@ def woody_footprint(rgb, probabilities):
     trees = eligible & (trees >= .50)
     shrub_centres = eligible & (brush >= .65) & green_edge
     shrub_edges = eligible & (brush >= .40) & green_edge
-    return trees | binary_propagation(shrub_centres, mask=shrub_edges)
+    shrubs = binary_propagation(shrub_centres, mask=shrub_edges) & ~trees
+    herbaceous = np.minimum(probabilities[10], mirrored[10]) >= .50
+    return trees, shrubs, herbaceous & (roof < .15) & ~trees & ~shrubs
 
 
 def foliage_layer(rgb, footprint, cover, relief):

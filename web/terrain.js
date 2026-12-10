@@ -15,12 +15,13 @@ export class TerrainView {
     this.canvas.setAttribute('aria-label','Interactive textured elevation surface');
     host.replaceChildren(this.canvas);
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#182838');
+    this.scene.background = new THREE.Color('#282927');
     this.camera = new THREE.PerspectiveCamera(48,1,.005,100);
     this.orbit = new OrbitControls(this.camera, this.canvas);
     this.dirty = true;
     this.slopeAware = {value: true};
     this.orbit.addEventListener('change', () => { this.dirty = true; });
+    this.orbit.addEventListener('start', () => { this.viewMoved = true; });
     this.orbit.enableDamping = true;
     this.orbit.maxPolarAngle = Math.PI*.5;
     this.keys = new Set();
@@ -57,6 +58,7 @@ export class TerrainView {
       this.renderer.setSize(host.clientWidth, host.clientHeight, false);
       this.camera.aspect = host.clientWidth / host.clientHeight;
       this.camera.updateProjectionMatrix();
+      if (!this.viewMoved && !this.fly) this.reset();
       this.dirty = true;
     });
     this.resize.observe(host);
@@ -76,10 +78,43 @@ export class TerrainView {
 
   reset() {
     this.dirty = true;
-    this.camera.position.set(1.102, .94, 1.12);
-    this.orbit.target.set(0, .075, 0);
-    this.camera.lookAt(this.orbit.target);
+    this.viewMoved = false;
+    const bounds = new THREE.Box3();
+    for (const layer of [this.objects, this.mesh, this.base, this.skirt, this.crowns]) {
+      if (layer) bounds.expandByObject(layer);
+    }
+    if (bounds.isEmpty()) return;
+    const centre = bounds.getCenter(this.orbit.target);
+    const eye = new THREE.Vector3(.8, .82, 1).normalize();
+    const right = new THREE.Vector3().crossVectors(this.camera.up, eye).normalize();
+    const up = new THREE.Vector3().crossVectors(eye, right);
+    const tanY = .90 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const tanX = tanY * this.camera.aspect;
+    let left = Infinity, rightEdge = -Infinity, bottom = Infinity, top = -Infinity;
+    // A tilted footprint projects off-center. Fit its four frustum planes together.
+    for (const x of [bounds.min.x, bounds.max.x]) {
+      for (const y of [bounds.min.y, bounds.max.y]) {
+        for (const z of [bounds.min.z, bounds.max.z]) {
+          const point = new THREE.Vector3(x, y, z).sub(centre);
+          const depth = point.dot(eye), u = point.dot(right), v = point.dot(up);
+          left = Math.min(left, u - depth*tanX);
+          rightEdge = Math.max(rightEdge, u + depth*tanX);
+          bottom = Math.min(bottom, v - depth*tanY);
+          top = Math.max(top, v + depth*tanY);
+        }
+      }
+    }
+    const distance = Math.max(this.camera.near*2, (rightEdge-left)/(2*tanX), (top-bottom)/(2*tanY));
+    centre.addScaledVector(right, (rightEdge+left)/2).addScaledVector(up, (top+bottom)/2);
+    this.camera.position.copy(centre).addScaledVector(eye, distance);
+    this.camera.lookAt(centre);
     this.orbit.update();
+  }
+
+  frameLayer(url) {
+    const source = url.split('/image/')[0];
+    if (!this.fly && (this.source !== source || !this.viewMoved)) this.reset();
+    this.source = source;
   }
 
   visible(active) {
@@ -207,7 +242,7 @@ export class TerrainView {
   addBase(width, depth, points, valid, n) {
     const thickness = .026;
     this.base = new THREE.Mesh(new THREE.BoxGeometry(width+.045, thickness, depth+.045),
-      new THREE.MeshBasicMaterial({color:'#3b5061'}));
+      new THREE.MeshBasicMaterial({color:'#535451'}));
     this.base.position.y = FLOOR-thickness/2;
 
     const ring = [
@@ -233,7 +268,7 @@ export class TerrainView {
     geometry.setAttribute('position',new THREE.Float32BufferAttribute(wall,3));
     geometry.setIndex(triangles);
     this.skirt = new THREE.Mesh(geometry,
-      new THREE.MeshBasicMaterial({color:'#293c4b',side:THREE.DoubleSide}));
+      new THREE.MeshBasicMaterial({color:'#434440',side:THREE.DoubleSide}));
     this.scene.add(this.base,this.skirt);
   }
 
@@ -286,6 +321,7 @@ export class TerrainView {
     this.objects = group;
     this.scene.add(group);
     this.setScale(this.exaggeration ?? Number(scale));
+    this.frameLayer(photoUrl);
   }
 
   async setSurface(grid, geo, textureUrl, scale, relative, ticket) {
@@ -366,5 +402,6 @@ export class TerrainView {
     this.addBase(width,depth,points,valid,n);
     this.scene.add(this.mesh);
     this.setScale(this.exaggeration ?? Number(scale));
+    this.frameLayer(textureUrl);
   }
 }
