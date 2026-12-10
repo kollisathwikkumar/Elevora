@@ -9,10 +9,9 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from urllib.request import urlopen
 
-REVISION = "ad62e800158ce36076095da26740040acd00a773"
+from cache_paths import CACHE_ROOT as ROOT, FUSED_MODEL as MODEL, FUSED_REVISION as REVISION
+
 CHECKSUM = "84a45cf56cedde2c0e6205bd260d53d9bf24c5a5b288b9cb8981c2c15735cb8d"
-ROOT = (Path("D:/") if Path("D:/").exists() else Path(os.getenv("LOCALAPPDATA", Path.home()))) / "ElevationStudioCache"
-MODEL = ROOT / "FusedSegHE-dfc2023-v1.pt"
 
 
 def prepare():

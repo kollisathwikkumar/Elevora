@@ -18,17 +18,18 @@ import numpy as np
 from PIL import Image, UnidentifiedImageError
 from waitress import serve
 
-from canopy import above_ground, foliage_layer, roof_cover, preview, segment, vegetation_masks
-from scene_objects import building_at, scene_objects
-from imagery import DEPTH_MODELS, FUSED_MODEL, footprint_grid, geotiff, infer, infer_rgb_height, metric_window, rgb_image, terrain_grid
+import canopy
+import imagery
+import scene_objects
+from cache_paths import FUSED_MODEL
 from rgb_roofs import rgb_roof_mask
 from solver import BLOCK, COUNT, MetricFit, SIZE, STUDY, query_stats, ranks
 
-ROOT = Path(__file__).resolve().parent
 app = Flask(__name__, static_folder="web", static_url_path="/web")
 app.config["MAX_CONTENT_LENGTH"] = 140 * 1024**2
 sessions = OrderedDict()
 sessions_lock = Lock()
+MESH_SAMPLE_POINTS = 121
 PALETTE = np.array([[14, 29, 58], [28, 59, 95], [32, 103, 129], [49, 145, 150],
                     [128, 182, 156], [210, 214, 161], [250, 237, 187]], dtype=float)
 EXPORTABLE_VIEWS = frozenset({"rank", "base", "alternative", "coarse", "Bilinear",
@@ -37,8 +38,8 @@ CSP = (
     "default-src 'self'; "
     "script-src 'self' 'sha256-ylCFcgb7+7TmAYl3Fvb/KKLYr2beZ3f+hKmKp8MzVg8='; "
     "style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob: https://assets.21st.dev; "
-    "media-src 'self' https://assets.21st.dev; "
+    "img-src 'self' data: blob:; "
+    "media-src 'self'; "
     "font-src 'self'; "
     "connect-src 'self'; "
     "object-src 'none'; "
@@ -73,6 +74,7 @@ class Scene:
         self.canopy = None
         self.foliage = None
         self.objects = None
+        self.object_mask = None
         self.filled = None
         self.ground = None
         self.images = {}
@@ -88,7 +90,7 @@ class Scene:
                 BLOCK, constant_values=np.nan,
             )
             self.set_audit(self.fit.pairs[0], 2.)
-            core = self.fit.base[32:-32, 32:-32]
+            core = self.fit.base[BLOCK:-BLOCK, BLOCK:-BLOCK]
             finite = core[np.isfinite(core)]
             self.scale = list(map(float, np.percentile(finite, [1, 99]))) if finite.size else [0.0, 1.0]
             if not np.isfinite(self.scale).all() or self.scale[0] >= self.scale[1]:
@@ -118,19 +120,22 @@ class Scene:
         pairs = [list(map(list, pair)) for pair in self.fit.pairs] if self.fit else []
         canopy = None
         if self.canopy is not None:
-            canopy = {"tree_fraction": float(self.canopy.mean()),
-                      "filled_fraction": float(self.filled.mean()),
-                      "unresolved_fraction": float((self.canopy & ~self.filled).mean())}
+            canopy_summary = {
+                "tree_fraction": float(self.canopy.mean()),
+                "filled_fraction": float(self.filled.mean()),
+            }
             if self.pair:
                 stats = query_stats(self.canopy, self.pair)
-                canopy["pair_fractions"] = [stats["high"], stats["low"]]
-        checkpoint, revision = DEPTH_MODELS[self.depth_variant]
+                canopy_summary["pair_fractions"] = [stats["high"], stats["low"]]
+        else:
+            canopy_summary = None
+        checkpoint, revision = imagery.DEPTH_MODELS[self.depth_variant]
         return {"id": sid, "name": self.name, "metric": self.fit is not None, "geo": self.geo,
                 "depth_model": {"variant": self.depth_variant, "checkpoint": checkpoint, "revision": revision},
                 "rgb_roof_mode": self.rgb_roof_mode if self.fit is None else None,
                 "audit": self.audit, "pairs": pairs,
                 "scale": self.scale if self.fit else [0, 1], "views": list(self.views),
-                "revision": self.revision, "canopy": canopy, "ground": self.ground,
+                "revision": self.revision, "canopy": canopy_summary, "ground": self.ground,
                 "measurements": self.measurements}
 
 
@@ -209,7 +214,7 @@ def upload():
     variant = request.form.get("depth_model", "auto")
     if variant == "auto":
         variant = "fused" if not coarse_file and FUSED_MODEL.is_file() else "small"
-    if variant not in DEPTH_MODELS:
+    if variant not in imagery.DEPTH_MODELS:
         raise ValueError("Choose an available depth model.")
     if not image or not image.filename:
         raise ValueError("Choose an aerial image first.")
@@ -225,24 +230,24 @@ def upload():
         coarse_payload = coarse_file.read()
         if not coarse_payload:
             raise ValueError("The selected coarse DSM file is empty.")
-        rgb, coarse, geo, texture = metric_window(payload, coarse_payload)
+        rgb, coarse, geo, texture = imagery.metric_window(payload, coarse_payload)
         if footprints_file:
-            footprints = footprint_grid(footprints_file.read(), geo)
+            footprints = imagery.footprint_grid(footprints_file.read(), geo)
         if terrain_file:
-            terrain = terrain_grid(terrain_file.read(), geo)
+            terrain = imagery.terrain_grid(terrain_file.read(), geo)
         input_rgb = rgb
     else:
         if footprints_file or terrain_file:
             raise ValueError("Add an RGB GeoTIFF and coarse DSM to align mapped footprints or terrain.")
         try:
-            input_rgb, source_size, texture = rgb_image(payload)
+            input_rgb, source_size, texture = imagery.rgb_image(payload)
         except (UnidentifiedImageError, OSError, Image.DecompressionBombError, MemoryError) as error:
             raise ValueError("Use a readable PNG, JPEG, WebP or TIFF image.") from error
         rgb = np.asarray(Image.fromarray(input_rgb).resize((SIZE, SIZE), Image.Resampling.LANCZOS))
         width, height = source_size
         geo = {"width": 1., "depth": height/width, "metres": False, "crs": None}
     try:
-        score = infer_rgb_height(input_rgb) if coarse is None and variant == "fused" else infer(input_rgb, variant)
+        score = imagery.infer_rgb_height(input_rgb) if coarse is None and variant == "fused" else imagery.infer(input_rgb, variant)
     except (OSError, RuntimeError, MemoryError) as error:
         app.logger.exception("Frozen inference failed")
         return jsonify(error="The frozen model could not run. Check the local server log and model cache."), 503
@@ -310,25 +315,44 @@ def scene_land_cover(scene, image=None):
         y, x = extra_y//2, extra_x//2
         image = np.pad(image, ((y, extra_y-y), (x, extra_x-x), (0, 0)), mode="reflect")
         crop = np.s_[y:y+rows, x:x+cols]
-    original = segment(image)
-    mirrored = segment(image[:, ::-1])[:, :, ::-1]
+    original = canopy.segment(image)
+    mirrored = canopy.segment(image[:, ::-1])[:, :, ::-1]
     pixel_size = max(scene.geo["width"], scene.geo["depth"]) / SIZE if scene.fit else None
-    cover = roof_cover(image, original, mirrored, pixel_size)
-    trees, shrubs, grass = vegetation_masks(image, original, mirrored)
+    cover = canopy.roof_cover(image, original, mirrored, pixel_size)
+    trees, shrubs, grass = canopy.vegetation_masks(image, original, mirrored)
     foliage = trees | shrubs
-    cover = (foliage, cover[1] & ~foliage, *cover[2:])
+    cover = cover._replace(canopy=foliage, anchors=cover.anchors & ~foliage)
     roofs = None if scene.fit else rgb_roof_mask(image, original, mirrored, cover, foliage)
     if crop is not None:
         def restore(grid):
             image = Image.fromarray(grid[crop])
             resample = Image.Resampling.NEAREST if grid.dtype == bool else Image.Resampling.BILINEAR
             return np.asarray(image.resize((SIZE, SIZE), resample))
-        cover = tuple(restore(grid) for grid in cover)
+        cover = canopy.LandCover(*(restore(grid) for grid in cover))
         trees, shrubs, grass, roofs = map(restore, (trees, shrubs, grass, roofs))
     return cover, trees, shrubs, grass, roofs
 
 
-@app.post("/api/scene/<sid>/canopy")
+def _resolve_ground_layer(scene, values, cover):
+    """Resolve the above-ground height grid and metadata for the scene's observation mode."""
+    ground_fraction = float(cover.anchors.mean())
+    if scene.terrain is not None:
+        return np.maximum(0., values - scene.terrain), None, {
+            "source": "Supplied bare-earth DTM",
+            "ground_fraction": ground_fraction,
+        }
+    if scene.fit is None and scene.depth_variant == "fused":
+        # The checkpoint already predicts height above ground. Subtracting
+        # another ground field can erase vegetation across a wooded tile.
+        height = np.maximum(0., values)
+        return height / max(1e-8, float(height.max())), height, {
+            "source": "FusedSeg-HE image-only height prior",
+            "ground_fraction": ground_fraction,
+        }
+    grounded, details = canopy.above_ground(values, cover, scene.fit is not None)
+    return grounded, None, details
+
+
 @app.post("/api/scene/<sid>/ground")
 def inspect_land_cover(sid):
     scene = get_scene(sid)
@@ -341,35 +365,18 @@ def inspect_land_cover(sid):
                 seam_rgb = analysis_rgb if scene.rgb_roof_mode != "continuous" else None
                 local_rows = scene.fit is None and scene.rgb_roof_mode == "local_rows"
                 foliage = trees | shrubs
-                result, detected, filled = preview(scene.views[key], cover)
+                result, detected, filled = canopy.preview(scene.views[key], cover)
                 values = scene.fit.base if scene.fit else scene.score
-                prior = None
-                if scene.terrain is not None:
-                    grounded = np.maximum(0., values - scene.terrain)
-                    details = {"source": "Supplied bare-earth DTM", "ground_fraction": float(cover[1].mean())}
-                elif scene.fit is None and scene.depth_variant == "fused":
-                    # The checkpoint already predicts height above ground. Subtracting
-                    # another ground field can erase vegetation across a wooded tile.
-                    height = np.maximum(0., values)
-                    prior = height
-                    grounded = height / max(1e-8, float(height.max()))
-                    details = {"ground_fraction": float(cover[1].mean()),
-                               "source": "FusedSeg-HE image-only height prior"}
-                else:
-                    grounded, details = above_ground(values, cover, scene.fit is not None)
+                grounded, prior, details = _resolve_ground_layer(scene, values, cover)
+                relief = grounded if grounded is not None else (np.zeros_like(values) if roof_mask is not None else None)
                 if grounded is not None:
-                    scene.foliage = foliage_layer(scene.rgb, foliage, cover, grounded)
-                    scene.objects, scene.object_mask = scene_objects(scene.rgb, cover, trees, grounded, shrubs, grass,
-                                                                     footprints=scene.footprints,
-                                                                     roof_mask=roof_mask, height_prior=prior,
-                                                                     analysis_rgb=seam_rgb, local_rows=local_rows)
-                elif roof_mask is not None:
-                    # RGB outlines can still be inspected when a relative backbone
-                    # cannot establish a visible-ground reference.
-                    empty = np.zeros_like(values)
-                    scene.objects, scene.object_mask = scene_objects(scene.rgb, cover, trees, empty, shrubs, grass,
-                                                                     roof_mask=roof_mask, analysis_rgb=seam_rgb,
-                                                                     local_rows=local_rows)
+                    scene.foliage = canopy.foliage_layer(scene.rgb, foliage, cover, grounded)
+                if relief is not None:
+                    scene.objects, scene.object_mask = scene_objects.scene_objects(
+                        scene.rgb, cover, trees, relief, shrubs, grass,
+                        footprints=scene.footprints, roof_mask=roof_mask, height_prior=prior,
+                        analysis_rgb=seam_rgb, local_rows=local_rows,
+                    )
                 if roof_mask is not None:
                     roofs = scene.objects["buildings"]
                     details["roof_count"] = len(roofs)
@@ -379,7 +386,7 @@ def inspect_land_cover(sid):
                     if prior is not None:
                         heights = [r["estimated_height_m"] for r in roofs if r.get("estimated_height_m") is not None]
                         details["roof_heights_m"] = {"count": len(heights), "median": float(np.median(heights)) if heights else None}
-            except (OSError, RuntimeError) as error:
+            except (OSError, RuntimeError):
                 app.logger.exception("Land-cover inspection failed")
                 return jsonify(error="Ground and canopy inspection could not run. Check the checkpoint cache or retry."), 503
             scene.canopy, scene.filled = detected, filled
@@ -409,20 +416,30 @@ def objects(sid):
         return jsonify(scene.objects)
 
 
+def _paste_texture_layers(texture_rgb, layers, resample):
+    """Composite `(source, mask_u8)` layers onto a copy of the display texture."""
+    canvas = Image.fromarray(texture_rgb).copy()
+    for source, mask_u8 in layers:
+        fill = source if isinstance(source, tuple) else Image.fromarray(source).resize(canvas.size, resample)
+        opacity = Image.fromarray(mask_u8).resize(canvas.size, resample)
+        canvas.paste(fill, (0, 0, *canvas.size), opacity)
+    return np.asarray(canvas)
+
+
 def canopy_image(scene, texture=False):
     if scene.canopy is None:
         abort(404, "Run canopy inspection first.")
+    unresolved = scene.canopy & ~scene.filled
     if texture:
-        colors = Image.fromarray(scene.texture).copy()
-        for mask, tint in ((scene.filled, (65, 173, 170)), (scene.canopy & ~scene.filled, (239, 173, 99))):
-            opacity = Image.fromarray(mask.astype("uint8") * 184).resize(colors.size, Image.Resampling.NEAREST)
-            colors.paste(tint, (0, 0, *colors.size), opacity)
-        return np.asarray(colors)
+        return _paste_texture_layers(
+            scene.texture,
+            ((tint, mask.astype("uint8") * 184) for mask, tint in ((scene.filled, (65, 173, 170)), (unresolved, (239, 173, 99)))),
+            Image.Resampling.NEAREST,
+        )
     colors = scene.rgb.astype(float)
     alpha = .64
-    colors[scene.filled] = (1-alpha)*colors[scene.filled] + alpha*np.array([65, 173, 170])
-    unresolved = scene.canopy & ~scene.filled
-    colors[unresolved] = .28*colors[unresolved] + .72*np.array([239, 173, 99])
+    colors[scene.filled] = (1 - alpha) * colors[scene.filled] + alpha * np.array([65, 173, 170])
+    colors[unresolved] = .28 * colors[unresolved] + .72 * np.array([239, 173, 99])
     return colors.round().astype("uint8")
 
 
@@ -437,17 +454,14 @@ def paint(scene, key):
         return photo
     if key == "object-ground" and scene.objects is not None:
         import cv2
-        mask = cv2.dilate(scene.object_mask, np.ones((5,5), dtype="uint8"))
+        mask = cv2.dilate(scene.object_mask, np.ones((5, 5), dtype="uint8"))
         if not mask.any():
             return scene.texture
         try:
             filled = cv2.inpaint(scene.rgb, mask, 4, cv2.INPAINT_TELEA)
         except cv2.error:
             return scene.texture
-        photo = Image.fromarray(scene.texture).copy()
-        photo.paste(Image.fromarray(filled).resize(photo.size, Image.Resampling.BILINEAR),
-                    mask=Image.fromarray(mask*255).resize(photo.size, Image.Resampling.BILINEAR))
-        return np.asarray(photo)
+        return _paste_texture_layers(scene.texture, ((filled, mask * 255),), Image.Resampling.BILINEAR)
     if key == "texture":
         return scene.texture
     if key == "rgb":
@@ -498,7 +512,7 @@ def height(sid, key):
         if grid is None or key in {"coarse", "difference"}:
             abort(404, "This view has no usable mesh.")
         if key == "ATPRK":
-            grid = np.pad(grid[32:-32, 32:-32], 32, mode="edge")
+            grid = np.pad(grid[BLOCK:-BLOCK, BLOCK:-BLOCK], BLOCK, mode="edge")
         if not np.isfinite(grid).any():
             raise ValueError("There are no supported elevations for this preview.")
         relative = key == "rank" or not scene.fit
@@ -516,7 +530,7 @@ def height(sid, key):
             response.headers["X-Grid-Side"] = str(SIZE)
             response.headers["X-Height-Origin"] = str(origin)
             return response
-        sample_indices = np.linspace(0, SIZE-1, 121).round().astype(int)
+        sample_indices = np.linspace(0, SIZE-1, MESH_SAMPLE_POINTS).round().astype(int)
         mesh = grid[np.ix_(sample_indices, sample_indices)]
         valid = np.isfinite(mesh)
         return jsonify(side=len(mesh), height=np.where(valid, mesh, origin).round(6).ravel().tolist(),
@@ -538,7 +552,7 @@ def point_reading(sid):
                 return None
             return float(grid[row, col])
 
-        roof = building_at(scene.objects["buildings"], col, row) if scene.objects else None
+        roof = scene_objects.building_at(scene.objects["buildings"], col, row) if scene.objects else None
         pixel_estimate = None
         if scene.fit is None and scene.depth_variant == "fused":
             value = float(scene.score[row, col])
@@ -560,7 +574,7 @@ def export_grid(sid, key):
     with scene.lock:
         if key not in EXPORTABLE_VIEWS or key not in scene.views:
             abort(404, "That raster is unavailable.")
-        encoded = geotiff(scene.views[key], scene.geo, relative=key == "rank")
+        encoded = imagery.geotiff(scene.views[key], scene.geo, relative=key == "rank")
     safe_key = re.sub(r"[^A-Za-z0-9_-]+", "-", key).strip("-") or "raster"
     return send_file(io.BytesIO(encoded), mimetype="image/tiff", as_attachment=True,
                      download_name=f"elevation-{safe_key}.tif")
@@ -583,7 +597,7 @@ def meshes(sid):
     with scene.lock, ZipFile(output, "w", ZIP_DEFLATED) as archive:
         origin = scene.scale[0] if scene.fit else 0.
         keys = [key for key in ("base", "alternative") if key in scene.views] if scene.fit else ["rank"]
-        steps = np.linspace(0, SIZE-1, 121).round().astype(int)
+        steps = np.linspace(0, SIZE-1, MESH_SAMPLE_POINTS).round().astype(int)
         knots = steps / (SIZE-1)
         archive.writestr("aerial.png", png(scene.texture))
         archive.writestr("surface.mtl", "newmtl aerial\nKd 1 1 1\nmap_Kd aerial.png\n")

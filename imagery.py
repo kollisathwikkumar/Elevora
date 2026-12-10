@@ -20,15 +20,16 @@ from rasterio.fill import fillnodata
 from rasterio.warp import reproject, transform_geom
 from rasterio.windows import Window, from_bounds as source_window
 
-from prepare_fused import MODEL as FUSED_MODEL, REVISION as FUSED_REVISION
+from cache_paths import FUSED_MODEL, FUSED_REVISION, huggingface_cache_dir as cache_dir
+from study.reconstruction import COARSE_SIDE, SIZE
 
 DEPTH_MODELS = {
     "fused": ("Furkangultekin/FusedHE (DFC2023)", FUSED_REVISION),
     "small": ("depth-anything/Depth-Anything-V2-Small-hf", "5426e4f0f36572d16453bbda7a8389317b1bef99"),
     "base": ("depth-anything/Depth-Anything-V2-Base-hf", "b1958afc87fb45a9e3746cb387596094de553ed8"),
 }
-SIZE = 512
 TEXTURE_LIMIT = 4096
+WINDOW_CELLS = COARSE_SIDE + 2
 Image.MAX_IMAGE_PIXELS = 80_000_000
 model_lock = Lock()
 backend = None
@@ -42,9 +43,13 @@ if (wheel_proj / "proj.db").is_file():
     set_proj_data_search_path(str(wheel_proj))
 
 
-def cache_dir():
-    drive = Path("D:/")
-    return str(drive / "ElevationStudioCache" / "huggingface" / "hub") if drive.exists() else None
+def _percentile_bounds(arr):
+    finite = arr[np.isfinite(arr)]
+    return np.percentile(finite, [1, 99]) if finite.size else (0.0, 1.0)
+
+
+def _scale_uint8(arr, low, high):
+    return np.clip((np.where(np.isfinite(arr), arr, low) - low) * (255.0 / max(float(high - low), 1e-6)), 0, 255).astype("uint8")
 
 
 def fused_score(rgb, torch, model, device):
@@ -52,17 +57,17 @@ def fused_score(rgb, torch, model, device):
     pixels = torch.from_numpy(np.ascontiguousarray(rgb[..., ::-1])).permute(2, 0, 1)
     image = pixels[None].to(device=device, dtype=torch.float32) / 255.
     h, w = rgb.shape[:2]
-    image = torch.nn.functional.pad(image, (0, max(0, 512-w), 0, max(0, 512-h)))
+    image = torch.nn.functional.pad(image, (0, max(0, SIZE - w), 0, max(0, SIZE - h)))
     height, width = image.shape[-2:]
     sums = image.new_zeros((height, width))
     counts = torch.zeros_like(sums)
 
     def starts(length):
-        return [*range(0, length-512, 312), length-512]
+        return [*range(0, length - SIZE, 312), length - SIZE]
 
     for y in starts(height):
         for x in starts(width):
-            window = (slice(y, y+512), slice(x, x+512))
+            window = (slice(y, y + SIZE), slice(x, x + SIZE))
             result = model(image[..., window[0], window[1]])[0, 0]
             sums[window] += result
             counts[window] += 1
@@ -138,10 +143,8 @@ def rgb_image(payload):
         transposed = ImageOps.exif_transpose(source)
         if transposed.mode in {"I;16", "I;16B", "I;16L", "I", "F"}:
             arr = np.asarray(transposed, dtype="float32")
-            finite = arr[np.isfinite(arr)]
-            low, high = np.percentile(finite, [1, 99]) if finite.size else (0.0, 1.0)
-            scaled = np.clip((np.where(np.isfinite(arr), arr, low) - low) * (255.0 / max(float(high - low), 1e-6)), 0, 255).astype("uint8")
-            image = Image.fromarray(scaled, mode="L").convert("RGB")
+            low, high = _percentile_bounds(arr)
+            image = Image.fromarray(_scale_uint8(arr, low, high), mode="L").convert("RGB")
         else:
             image = transposed.convert("RGB")
         # Infer from the original aspect ratio. The working grid samples the entire image.
@@ -227,14 +230,14 @@ def read_window(rgb, dsm):
     c0 = max(0, int(np.ceil(win.col_off - 1e-8)))
     r1 = min(dsm.height, int(np.floor(win.row_off + win.height + 1e-8)))
     c1 = min(dsm.width, int(np.floor(win.col_off + win.width + 1e-8)))
-    if min(r1-r0, c1-c0) < 16:
-        raise ValueError("The overlap must cover at least 16 × 16 complete coarse DSM cells.")
-    window = Window((c0+c1-16)//2, (r0+r1-16)//2, 16, 16)
+    if min(r1 - r0, c1 - c0) < WINDOW_CELLS:
+        raise ValueError(f"The overlap must cover at least {WINDOW_CELLS} × {WINDOW_CELLS} complete coarse DSM cells.")
+    window = Window((c0 + c1 - WINDOW_CELLS) // 2, (r0 + r1 - WINDOW_CELLS) // 2, WINDOW_CELLS, WINDOW_CELLS)
     elevations = dsm.read(1, window=window, masked=True).astype("float64")
     elevations = (elevations * dsm.scales[0] + dsm.offsets[0]).filled(np.nan)
     coarse = elevations[1:-1, 1:-1]
     if not np.isfinite(coarse).all():
-        raise ValueError("The selected window contains missing values in its 14 × 14 interior.")
+        raise ValueError(f"The selected window contains missing values in its {COARSE_SIDE} × {COARSE_SIDE} interior.")
     bounds = dsm.window_bounds(window)
     transform = from_bounds(*bounds, SIZE, SIZE)
     source = source_window(*bounds, transform=rgb.transform)
@@ -250,11 +253,14 @@ def read_window(rgb, dsm):
             raise ValueError("The selected window contains missing RGB pixels.")
         detail = rgb.read(index, window=source, out_shape=(th, tw), resampling=Resampling.bilinear)
         if rgb.dtypes[index-1] != "uint8":
-            low, high = np.percentile(band, [1, 99])
-            band = (band-low) * (255/max(high-low, 1e-6))
-            detail = (detail.astype("float32")-low) * (255/max(high-low, 1e-6))
-        texture[..., index-1] = np.clip(detail, 0, 255)
-        bands.append(band.clip(0, 255).astype("uint8"))
+            low, high = _percentile_bounds(band)
+            band_u8 = _scale_uint8(band, low, high)
+            detail_u8 = _scale_uint8(detail.astype("float32"), low, high)
+        else:
+            band_u8 = band.clip(0, 255).astype("uint8")
+            detail_u8 = np.clip(detail, 0, 255).astype("uint8")
+        texture[..., index-1] = detail_u8
+        bands.append(band_u8)
     return np.stack(bands, axis=-1), coarse, {
         "crs": dsm.crs.to_string(), "bounds": list(bounds),
         "width": float(bounds[2]-bounds[0]), "depth": float(bounds[3]-bounds[1]),
@@ -267,8 +273,6 @@ def geotiff(grid, geo, relative=False):
                    compress="deflate", nodata=np.nan)
     if geo.get("bounds"):
         profile.update(crs=CRS.from_string(geo["crs"]), transform=from_bounds(*geo["bounds"], SIZE, SIZE))
-    elif geo.get("metres"):
-        profile.update(transform=from_bounds(0, 0, geo["width"], geo["depth"], SIZE, SIZE))
     with MemoryFile() as mem:
         import warnings
         from rasterio.errors import NotGeoreferencedWarning

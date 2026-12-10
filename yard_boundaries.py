@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 from scipy.ndimage import maximum_filter1d
 
-from rgb_roofs import facade_axis
+from roof_geometry import facade_axis
 
 
 def _warp_mask(mask, transform, size):

@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from local_roof_units import _stronger_end_beyond_ridge, roof_unit_proposals
+from local_roof_units import roof_unit_proposals
 
 
 class LocalRoofUnitTests(unittest.TestCase):
@@ -35,13 +35,13 @@ class LocalRoofUnitTests(unittest.TestCase):
         self.assertTrue(all(unit[:, 1].max() <= 136 for unit in units))
 
     def test_ridge_ending_before_physical_roof_end(self):
-        lab = np.zeros((90, 90, 3), dtype="float32")
-        lab[:, 48:, 0] = 100
-        outward = np.array([1., 0.])
-        def truncated(x):
-            return _stronger_end_beyond_ridge(lab, np.array([x, 15.]), np.array([x, 69.]), outward)
-        self.assertTrue(truncated(40))
-        self.assertFalse(truncated(48))
+        # Clear gable over the first 220 px transitioning into a flat uniform annex beyond x=250.
+        image = self.rgb.copy()
+        image[65:133, 250:330] = (112, 110, 104)
+        for boundary in range(80, 330, 50):
+            cv2.line(image, (boundary, 134), (boundary, 157), (121, 118, 113), 2)
+        units = roof_unit_proposals(image, self.roof)
+        self.assertEqual(units, [])
 
     def test_repeated_strip_inside_a_single_roof(self):
         for boundary in range(80, 330, 50):

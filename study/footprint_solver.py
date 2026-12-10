@@ -2,11 +2,12 @@
 from pathlib import Path
 import argparse
 import numpy as np
-import pandas as pd
 from scipy.linalg import null_space
 from scipy.optimize import lsq_linear
-from scipy.stats import rankdata
-from reconstruction import SHIFTS, BLOCK, STEP, block_mean, contrasts
+try:
+    from .reconstruction import SHIFTS, BLOCK, STEP, block_mean, contrasts, normalized_ranks
+except ImportError:
+    from reconstruction import SHIFTS, BLOCK, STEP, block_mean, contrasts, normalized_ranks
 
 def interpolation(size):
     # Extrapolate the boundary using the closest knot. Centres are those of interior blocks.
@@ -37,56 +38,71 @@ def model(W, y, R, shift):
         raise ValueError("Footprint model could not invert the coarse box-mean operator.")
     return C,K
 
-def constrained_fit(K,q):
+def constrained_fit(K, q, cap=STEP):
     # For each face of the positive orthant, solve ordinary least squares with or
     # without the active contrast equality. All global minimizers lie on one such face.
-    best=None
+    best = None
     for bits in range(16):
-        ids=[j for j in range(4) if bits & (1<<j)]
-        A=K[:,1:][:,ids]
-        v=q[1:][ids]
-        for active in (False,True):
+        ids = [j for j in range(4) if bits & (1 << j)]
+        A = K[:, 1:][:, ids]
+        v = q[1:][ids]
+        for active in (False, True):
             if active:
-                norm=float(v@v)
-                if norm<1e-22: continue
-                u=v*((STEP-q[0])/norm)
-                Z=null_space(v[None,:])
-                if Z.shape[1]: u=u+Z@np.linalg.lstsq(A@Z,-K[:,0]-A@u,rcond=None)[0]
+                norm = float(v @ v)
+                if norm < 1e-22:
+                    continue
+                u = v * ((cap - q[0]) / norm)
+                Z = null_space(v[None, :])
+                if Z.shape[1]:
+                    u = u + Z @ np.linalg.lstsq(A @ Z, -K[:, 0] - A @ u, rcond=None)[0]
             else:
-                u=np.linalg.lstsq(A,-K[:,0],rcond=None)[0] if ids else np.zeros(0)
-            t=np.zeros(4);t[ids]=u
-            if np.min(t)<-1e-8 or q[0]+q[1:]@t>STEP+1e-8: continue
-            cost=float(np.sqrt(np.mean((K[:,0]+K[:,1:]@t)**2)))
-            if best is None or cost<best[0]: best=(cost,t)
+                u = np.linalg.lstsq(A, -K[:, 0], rcond=None)[0] if ids else np.zeros(0)
+            t = np.zeros(4)
+            t[ids] = u
+            if np.min(t) < -1e-8 or q[0] + q[1:] @ t > cap + 1e-8:
+                continue
+            cost = float(np.sqrt(np.mean((K[:, 0] + K[:, 1:] @ t)**2)))
+            if best is None or cost < best[0]:
+                best = (cost, t)
     return best
 
-def surface(W,C,R,t):
-    return W@(C[:,:,0]+C[:,:,1:]@t)@W.T+R@t
 
-def run(tile,score,split,example):
-    with np.load(tile) as d: rgb=d["rgb"]; truth=d["z"].astype(float)
-    rank=(rankdata(np.load(score)).reshape(truth.shape)-1)/(truth.size-1)
-    R=np.clip(4*rank[:,:,None]-np.arange(4),0,1)
-    W=interpolation(len(rank))
-    y=block_mean(truth)[1:-1,1:-1]
-    models=[model(W,y,R,shift) for shift in SHIFTS]
-    fits=[]
-    for C,K in models:
-        t=lsq_linear(K[:,1:],-K[:,0],bounds=(0,np.inf)).x
-        fits.append((float(np.sqrt(np.mean((K[:,0]+K[:,1:]@t)**2))),t))
-    j=min(range(len(fits)),key=lambda k:fits[k][0]);base,t=fits[j]
-    pred=surface(W,models[j][0],R,t)
-    C0=models[0][0]
-    coarse_only=W@C0[:,:,0]@W.T
+def fit_shift_models(models):
+    """Fit constrained four-gain and single-gain baselines across alignment shifts."""
+    fits, linear_fits = [], []
+    for index, (_, curvature) in enumerate(models):
+        target = -curvature[:, 0]
+        design = curvature[:, 1:]
+        gains = lsq_linear(design, target, bounds=(0, np.inf)).x
+        rms = float(np.sqrt(np.mean((design @ gains - target)**2)))
+        fits.append((rms, index, gains))
+        direction = design.sum(axis=1)
+        gain = max(0., float(direction @ target) / max(float(direction @ direction), 1e-20))
+        linear_rms = float(np.sqrt(np.mean((gain * direction - target)**2)))
+        linear_fits.append((linear_rms, index, np.full(4, gain)))
+    return fits, min(fits, key=lambda fit: fit[0]), linear_fits, min(linear_fits, key=lambda fit: fit[0])
+
+
+def surface(W, C, R, t):
+    return W @ (C[:, :, 0] + C[:, :, 1:] @ t) @ W.T + R @ t
+
+
+def run(tile, score, split, example):
+    with np.load(tile) as d:
+        rgb = d["rgb"]
+        truth = d["z"].astype(float)
+    rank = normalized_ranks(np.load(score)).astype(float)
+    R = np.clip(4 * rank[:, :, None] - np.arange(4), 0, 1)
+    W = interpolation(len(rank))
+    y = block_mean(truth)[1:-1, 1:-1]
+    models = [model(W, y, R, shift) for shift in SHIFTS]
+    fits, (base, j, t), _, (_, linear_idx, linear_t) = fit_shift_models(models)
+    pred = surface(W, models[j][0], R, t)
+    C0 = models[0][0]
+    coarse_only = W @ C0[:, :, 0] @ W.T
     # Matched controls use the same footprint operator and curvature objective.
-    linear_fits=[]
-    for k,(C,K) in enumerate(models):
-        direction=K[:,1:].sum(axis=1)
-        gain=max(0.,-float(direction@K[:,0])/max(float(direction@direction),1e-20))
-        linear_fits.append((np.mean((K[:,0]+gain*direction)**2),k,gain))
-    _,linear_idx,gain=min(linear_fits)
-    linear=surface(W,models[linear_idx][0],R,np.full(4,gain))
-    nominal=surface(W,C0,R,fits[0][1])
+    linear = surface(W, models[linear_idx][0], R, linear_t)
+    nominal = surface(W, C0, R, fits[0][2])
     core=np.s_[BLOCK:-BLOCK,BLOCK:-BLOCK]
     wb=W[BLOCK:-BLOCK].reshape(-1,16,W.shape[1]).mean(1)
     actual=block_mean(truth[core],16)
@@ -121,6 +137,8 @@ def run(tile,score,split,example):
                 shift_row=dy,shift_col=dx,anchor_error_m=discrepancy),bits
 
 def main():
+    import pandas as pd
+
     p=argparse.ArgumentParser()
     for k in ["archive","cache","output"]: p.add_argument(k,type=Path)
     args=p.parse_args();args.output.mkdir(exist_ok=True,parents=True)

@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 from scipy import ndimage
 from scipy.signal import find_peaks
-from rgb_roofs import facade_axis
+from roof_geometry import facade_axis
 
 
 def shadow_direction(rgb, roofs):

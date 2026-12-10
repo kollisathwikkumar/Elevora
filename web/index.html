@@ -36,125 +36,241 @@
     <button id="open-import" class="button nav-cta"><span aria-hidden="true">＋</span> Import scene</button>
   </nav>
 
-  <header class="hero" id="hero">
-    <div class="hero-inner">
-      <div class="hero-copy">
-        <h1 id="landing-title">From image<br>to elevation</h1>
-        <p>Build a 3D surface from one aerial image. Add a coarse elevation model to test which height differences the measurements support.</p>
-        <div class="hero-actions">
-          <button type="button" class="button hero-btn-primary" data-sg-action="workspace">Open workspace <span aria-hidden="true">→</span></button>
-          <button type="button" class="button hero-btn-secondary" data-sg-action="research">Study results</button>
+  <div class="hud-page" id="hero">
+    <!-- 1. Framed Aerial-to-Elevation Video Hero -->
+    <div class="hud-hero-outer">
+      <section class="hud-hero" aria-labelledby="landing-title">
+        <div class="hud-hero-media" aria-hidden="true">
+          <video class="hud-hero-video" id="hero-video" autoplay loop muted playsinline preload="auto" poster="/web/assets/overview/hero-elevation-poster.webp" disablepictureinpicture disableremoteplayback>
+            <source src="/web/assets/overview/hero-elevation.mp4" type="video/mp4">
+          </video>
         </div>
-        <figure class="atlas-source">
-          <img src="/web/assets/relief/study-aerial.webp" width="80" height="80" alt="Overhead photograph used for the French relief model">
-          <figcaption><strong>Source orthophoto</strong><span>FLAIR-HUB, France</span><span>0.20 m per pixel</span></figcaption>
-        </figure>
-      </div>
-      <figure class="relief-figure" aria-labelledby="relief-title">
-        <div class="relief-heading"><h2 id="relief-title">Reconstructed surface</h2><span>89.4 m sample span</span></div>
-        <div class="relief-stage" id="relief-stage">
-          <img id="relief-poster" src="/web/assets/relief/contour-view.webp" alt="Oblique view of the French study surface with two-metre elevation contours." fetchpriority="high">
-          <div class="terrain-scale" id="terrain-scale" hidden><i aria-hidden="true"></i>20 m</div>
-        </div>
-        <figcaption class="relief-controls">
-          <div class="relief-switch" role="group" aria-label="Study surface appearance">
-            <button type="button" data-relief="contours" aria-pressed="true">Contours</button>
-            <button type="button" data-relief="aerial" aria-pressed="false">Aerial</button>
+        <div class="hud-hero-scrim" aria-hidden="true"></div>
+        <div class="hud-hero-content">
+          <div class="hud-hero-copy">
+            <h1 id="landing-title" class="hud-rise hud-rise-1">From image<br>to elevation</h1>
+            <p class="hud-hero-sub hud-rise hud-rise-2">Build a 3D surface from one aerial image. Add a coarse elevation model to test which height differences the measurements support.</p>
+            <div class="hud-hero-actions hud-rise hud-rise-3">
+              <button type="button" class="hud-btn-primary" data-sg-action="workspace">Open workspace <span aria-hidden="true">→</span></button>
+              <button type="button" class="hud-btn-glass" data-sg-action="research">Study results</button>
+            </div>
           </div>
-          <button type="button" id="relief-reset" class="relief-reset" hidden aria-label="Reset surface rotation"><span aria-hidden="true">↺</span> Reset view</button>
-          <span id="relief-help">2 m contours</span>
-        </figcaption>
-      </figure>
+        </div>
+      </section>
     </div>
-    <div class="hero-bottom"><button type="button" id="hero-method"><span aria-hidden="true">↓</span> Explore the method</button></div>
-  </header>
 
-  <div id="scroll-globe">
-    <section class="ov-method" aria-labelledby="worked-title">
-      <div class="ov-bound">
-        <header class="ov-section-head">
-          <h2 id="worked-title">One roof edge,<br>two possible surfaces</h2>
-          <p>The roof and road share a coarse elevation cell. Both fitted surfaces match the same 196 footprint means, yet give different height steps between squares A and B.</p>
-        </header>
-        <figure class="ov-exhibit" aria-labelledby="ov-figure-title">
-          <div class="ov-plate">
-            <div class="ov-plate-head"><span>FLAIR-HUB / France</span><span>0.2 m per pixel</span></div>
-            <div class="ov-map" tabindex="0" role="slider" aria-label="Worked tile comparison divider" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="48" aria-valuetext="48% aerial, 52% reconstruction" aria-describedby="worked-slider-help">
-              <img id="worked-right-image" src="/web/assets/overview/reconstruction.webp" width="320" height="192" alt="" loading="lazy" draggable="false">
-              <img id="worked-left-image" src="/web/assets/overview/aerial.webp" width="320" height="192" alt="" loading="lazy" draggable="false">
-              <span class="ov-square sq-a" aria-hidden="true"><b>A</b></span><span class="ov-square sq-b" aria-hidden="true"><b>B</b></span>
-              <span class="ov-scale" aria-hidden="true"><i></i>10 m</span>
-              <span class="ov-divider" aria-hidden="true"><i><b></b><b></b></i></span>
-            </div>
-            <div class="ov-map-labels" aria-hidden="true"><span id="worked-left-label">Left / Aerial</span><span id="worked-right-label">Right / Reconstruction</span></div>
-            <p id="worked-slider-help" class="ov-sr">Drag across the image or press Left and Right to move the divider. Home and End reveal one layer.</p>
+    <!-- 2. Scroll-Driven 3D Mountain Layer Stack -->
+    <section class="mt-story" id="mountain-story" aria-labelledby="mt-title">
+      <div class="mt-stage">
+        <div class="mt-head">
+          <h2 id="mt-title" class="mt-title" aria-label="How It Works">
+            <span class="mt-ch" data-i="0">H</span><span class="mt-ch" data-i="2">o</span><span class="mt-ch" data-i="5">w</span><span class="mt-gap" aria-hidden="true"> </span><span class="mt-ch" data-i="1">I</span><span class="mt-ch" data-i="3">t</span><span class="mt-gap" aria-hidden="true"> </span><span class="mt-ch" data-i="6">W</span><span class="mt-ch" data-i="7">o</span><span class="mt-ch" data-i="4">r</span><span class="mt-ch" data-i="2">k</span><span class="mt-ch" data-i="8">s</span>
+          </h2>
+          <span class="mt-meta">FLAIR-HUB · 89.4 m · 0.20 m/px</span>
+        </div>
+
+        <div class="mt-canvas-wrap">
+          <div class="relief-stage" id="relief-stage">
+            <img id="relief-poster" src="/web/assets/relief/contour-view.webp" alt="Exploded 3D elevation layers of the French FLAIR-HUB study terrain." fetchpriority="high">
+            <div class="terrain-scale" id="terrain-scale" hidden><i aria-hidden="true"></i>20 m</div>
           </div>
-          <figcaption class="ov-figure-info">
-            <h3 id="ov-figure-title">Compare the study tile</h3>
-            <label for="worked-left">Left layer</label>
-            <select id="worked-left">
-              <option value="aerial">Aerial</option><option value="reconstruction">Reconstruction</option><option value="alternative">Alternative</option><option value="reference">Reference</option>
-            </select>
-            <fieldset class="ov-layers">
-              <legend>Right layer</legend>
-              <label><input type="radio" name="worked-layer" value="aerial"><span>Aerial</span></label>
-              <label><input type="radio" name="worked-layer" value="reconstruction" checked><span>Reconstruction</span></label>
-              <label><input type="radio" name="worked-layer" value="alternative"><span>Alternative</span></label>
-              <label><input type="radio" name="worked-layer" value="reference"><span>Reference</span></label>
-            </fieldset>
-            <div class="ov-contrast" aria-live="polite" aria-atomic="true">
-              <span>Right layer · A minus B</span><strong id="worked-value">5.44 m</strong>
-              <p id="worked-description">Reconstructed height difference between the two 3.2 m squares.</p>
-            </div>
-            <p class="ov-key">Elevation <i aria-hidden="true"></i> <span>525–570 m</span></p>
-          </figcaption>
-        </figure>
-        <div class="ov-notes">
-          <details class="ov-details">
-            <summary>How the audit works<span aria-hidden="true"></span></summary>
-            <ol>
-              <li><b>Reconstruct.</b> A frozen depth model ranks image pixels. Fit the terrain and gains to the coarse footprint means.</li>
-              <li><b>Constrain.</b> Fit a second surface from the same family with a limit on the height difference between squares A and B.</li>
-              <li><b>Measure.</b> The erasure margin is the least extra terrain roughness needed to meet the limit. Here roughness rises from 7.50 to 8.51 m.</li>
-            </ol>
-          </details>
-          <details class="ov-details">
-            <summary>Numerical checks<span aria-hidden="true"></span></summary>
-            <p>The French reconstructions matched the input footprint means within 10⁻⁹ m before export. In the released two-surface example, the maximum discrepancy after single-precision export was 5.9 × 10⁻⁶ m.</p>
-            <p>The paper used frozen Depth Anything V2 Small (24.8 million parameters). In 80 synthetic cases the solver and a general constrained optimiser agreed on the objective to within 10⁻⁹ m.</p>
-          </details>
+        </div>
+
+        <svg class="mt-connectors" id="mt-connectors" aria-hidden="true">
+          <path class="mt-conn-line" data-conn="0" d=""></path>
+          <circle class="mt-conn-dot" data-dot="0" cx="0" cy="0" r="3.5"></circle>
+          <path class="mt-conn-line" data-conn="1" d=""></path>
+          <circle class="mt-conn-dot" data-dot="1" cx="0" cy="0" r="3.5"></circle>
+          <path class="mt-conn-line" data-conn="2" d=""></path>
+          <circle class="mt-conn-dot" data-dot="2" cx="0" cy="0" r="3.5"></circle>
+          <path class="mt-conn-line" data-conn="3" d=""></path>
+          <circle class="mt-conn-dot" data-dot="3" cx="0" cy="0" r="3.5"></circle>
+        </svg>
+
+        <div class="mt-callouts" id="mt-callouts">
+          <article class="mt-card mt-card-bl" data-mt-layer="0" tabindex="0">
+            <header class="mt-card-head">
+              <span class="mt-tag">LAYER 1</span>
+              <span class="mt-name">Footprint Means</span>
+            </header>
+            <p class="mt-lead">196 coarse elevation cells.</p>
+            <p class="mt-detail">Metered block means constrain every terrain height candidate.</p>
+          </article>
+
+          <article class="mt-card mt-card-br" data-mt-layer="1" tabindex="0">
+            <header class="mt-card-head">
+              <span class="mt-tag">LAYER 2</span>
+              <span class="mt-name">Relative Rank</span>
+            </header>
+            <p class="mt-lead">Ordered surface geometry.</p>
+            <p class="mt-detail">Frozen Depth Anything V2 Small (24.8 M) ranks relative pixel elevation.</p>
+          </article>
+
+          <article class="mt-card mt-card-ul" data-mt-layer="2" tabindex="0">
+            <header class="mt-card-head">
+              <span class="mt-tag">LAYER 3</span>
+              <span class="mt-name">Fitted Mountain</span>
+            </header>
+            <p class="mt-lead">2 m contoured relief block.</p>
+            <p class="mt-detail">Four-gain spline fit satisfies all 196 means within 10⁻⁹ m.</p>
+          </article>
+
+          <article class="mt-card mt-card-ur" data-mt-layer="3" tabindex="0">
+            <header class="mt-card-head">
+              <span class="mt-tag">LAYER 4</span>
+              <span class="mt-name">Orthophoto &amp; Audit</span>
+            </header>
+            <p class="mt-lead">Source aerial imagery.</p>
+            <p class="mt-detail">Tests whether the roof-to-road contrast shrinks below a 2.00 m cap.</p>
+          </article>
+        </div>
+
+        <div class="mt-dock">
+          <div class="mt-steps" role="tablist" aria-label="Elevation stack layers">
+            <button type="button" role="tab" aria-selected="false" data-mt-jump="0">01 Footprints</button>
+            <button type="button" role="tab" aria-selected="false" data-mt-jump="1">02 Rank</button>
+            <button type="button" role="tab" aria-selected="false" data-mt-jump="2">03 Relief</button>
+            <button type="button" role="tab" aria-selected="false" data-mt-jump="3">04 Orthophoto</button>
+          </div>
+          <div class="mt-dock-right">
+            <span class="mt-hint" id="relief-help">Drag to rotate · ← →</span>
+            <button type="button" id="relief-reset" class="relief-reset" hidden aria-label="Reset surface rotation"><span aria-hidden="true">↺</span> Reset</button>
+          </div>
         </div>
       </div>
     </section>
-    <section class="ov-evidence" id="overview-evidence" aria-labelledby="ov-evidence-title">
-      <div class="ov-bound ov-evidence-grid">
-        <div class="ov-evidence-intro">
-          <h2 id="ov-evidence-title">Which steps can shrink to 2 m?</h2>
-          <p>For each reconstructed step above 2 m, the solver searched for an alternative that met the cap and preserved the coarse measurements.</p>
-          <button type="button" class="ov-textlink" data-sg-action="research">Explore study results <span aria-hidden="true">→</span></button>
-        </div>
-        <div class="ov-evidence-values">
-          <div class="ov-chart-key"><span>Feasible alternative</span><span>No feasible fit</span></div>
-          <div class="ov-evidence-row">
-            <h3>France</h3><p><strong>146</strong> of 169</p>
-            <meter min="0" max="169" value="146" aria-label="French pairs with a feasible alternative">146 of 169</meter>
-            <small>23 steps had no feasible alternative in the tested family.</small>
+
+    <!-- 3. Unboxed Editorial Explanation & Sticky Surface Contrast Exhibit -->
+    <section class="ev-compare-section" id="overview-compare" aria-labelledby="worked-title">
+      <div class="ev-compare-inner">
+        <header class="ev-compare-header">
+          <div class="ev-rule" data-reveal-line></div>
+          <span class="ev-eyebrow" data-reveal>WHY ELEVORA AUDITS THE SURFACE</span>
+          <h2 id="worked-title" data-reveal>One roof edge, two possible surfaces</h2>
+          <p class="ev-compare-lead" data-reveal>Single-image depth models rank pixels cleanly, yet ranking alone cannot prove a sharp building edge is real. Elevora fits metric heights to coarse measurements and tests how far each height step can be flattened without violating the data.</p>
+        </header>
+
+        <div class="ev-compare-grid">
+          <div class="ev-narrative">
+            <ol class="ev-audit-steps">
+              <li class="ev-audit-step is-matched" data-audit-layer="reconstruction" data-reveal>
+                <button type="button" class="ev-step-trigger" aria-pressed="true">
+                  <span class="ev-step-num">01 / AMBIGUITY</span>
+                  <strong class="ev-step-title">Same 196 coarse measurements, 5.44 m default step</strong>
+                  <span class="ev-step-copy">Squares A (roof) and B (road), each 3.2 m wide, share a single coarse elevation cell. The default four-gain fit recovers a 5.44 m drop between them across all 196 footprint means.</span>
+                  <span class="ev-step-meta">Inspect Reconstruction · 5.44 m →</span>
+                </button>
+              </li>
+
+              <li class="ev-audit-step" data-audit-layer="alternative" data-reveal>
+                <button type="button" class="ev-step-trigger" aria-pressed="false">
+                  <span class="ev-step-num">02 / ERASURE MARGIN</span>
+                  <strong class="ev-step-title">Capped at 2.00 m — roughness rises from 7.50 to 8.51 m</strong>
+                  <span class="ev-step-copy">To test whether measurements force that roof edge, Elevora re-solves the same spline family under a strict 2.00 m cap between A and B. Here the cap still agrees within 10⁻⁹ m, costing +1.01 m of extra terrain roughness.</span>
+                  <span class="ev-step-meta">Inspect Alternative · 2.00 m →</span>
+                </button>
+              </li>
+
+              <li class="ev-audit-step" data-audit-layer="reference" data-reveal>
+                <button type="button" class="ev-step-trigger" aria-pressed="false">
+                  <span class="ev-step-num">03 / REFERENCE TRUTH</span>
+                  <strong class="ev-step-title">2.89 m measured step in the FLAIR-HUB reference DSM</strong>
+                  <span class="ev-step-copy">Comparing against reference LiDAR shows the true roof-to-road difference sits at 2.89 m. Whenever no spline alternative exists inside the cap, the height feature is measurement-forced rather than inferred.</span>
+                  <span class="ev-step-meta">Inspect Reference · 2.89 m →</span>
+                </button>
+              </li>
+            </ol>
+
+            <div class="ev-ledger" data-reveal>
+              <div class="ev-rule" data-reveal-line></div>
+              <div class="ev-ledger-row">
+                <div class="ev-ledger-item" data-reveal>
+                  <strong>146 / 169</strong>
+                  <span>French FLAIR-HUB steps shrunk to 2 m (23 infeasible; 0.663–0.692 m ATPRK MAE)</span>
+                </div>
+                <div class="ev-ledger-item" data-reveal>
+                  <strong>67 / 72</strong>
+                  <span>Dutch AHN holdout steps shrunk to 2 m (5 infeasible; 2.425 m four-gain MAE)</span>
+                </div>
+                <div class="ev-ledger-item" data-reveal>
+                  <strong>10⁻⁹ m</strong>
+                  <span>Pre-export footprint fit &amp; 80-case optimiser agreement (5.9 × 10⁻⁶ m float32 max)</span>
+                </div>
+              </div>
+              <div class="ev-ledger-actions" data-reveal>
+                <button type="button" class="ev-text-cta" data-sg-action="workspace">Run an audit on your own scene <span aria-hidden="true">→</span></button>
+                <button type="button" class="ev-text-cta is-subtle" data-sg-action="research">Read full cohort results <span aria-hidden="true">→</span></button>
+              </div>
+            </div>
           </div>
-          <div class="ov-evidence-row">
-            <h3>Netherlands</h3><p><strong>67</strong> of 72</p>
-            <meter min="0" max="72" value="67" aria-label="Dutch pairs with a feasible alternative">67 of 72</meter>
-            <small>5 steps had no feasible alternative in the tested family.</small>
+
+          <div class="ev-exhibit-col" data-reveal>
+            <figure class="ov-exhibit" aria-labelledby="worked-title">
+              <div class="ov-plate-head"><span>FLAIR-HUB / France</span><span>0.20 m/px</span></div>
+              <div class="ov-map" tabindex="0" role="slider" aria-label="Worked tile comparison divider" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-valuenow="48" aria-valuetext="48% aerial, 52% reconstruction" aria-describedby="worked-slider-help">
+                <img id="worked-right-image" src="/web/assets/overview/reconstruction.webp" width="320" height="192" alt="" loading="lazy" draggable="false">
+                <img id="worked-left-image" src="/web/assets/overview/aerial.webp" width="320" height="192" alt="" loading="lazy" draggable="false">
+                <span class="ov-square sq-a" aria-hidden="true"><b>A</b></span><span class="ov-square sq-b" aria-hidden="true"><b>B</b></span>
+                <span class="ov-scale" aria-hidden="true"><i></i>10 m</span>
+                <span class="ov-divider" aria-hidden="true"><i><b></b><b></b></i></span>
+              </div>
+              <div class="ov-map-labels" aria-hidden="true"><span id="worked-left-label">Left / Aerial</span><span id="worked-right-label">Right / Reconstruction</span></div>
+              <p class="ov-key" aria-hidden="true">Elevation <i aria-hidden="true"></i> <span>525–570 m</span></p>
+              <p id="worked-slider-help" class="ov-sr">Drag across the image or press Left and Right to move the divider. Home and End reveal one layer.</p>
+            </figure>
+
+            <div class="ev-contrast-readout" aria-live="polite" aria-atomic="true">
+              <span class="ev-contrast-tag">Right layer · A minus B</span>
+              <strong id="worked-value">5.44 m</strong>
+              <span id="worked-description" class="ev-contrast-desc">Reconstructed height difference between the two 3.2 m squares.</span>
+            </div>
+
+            <div class="ev-compare-controls">
+              <div class="ev-field">
+                <label for="worked-left">Left layer</label>
+                <select id="worked-left">
+                  <option value="aerial">Aerial</option><option value="reconstruction">Reconstruction</option><option value="alternative">Alternative</option><option value="reference">Reference</option>
+                </select>
+              </div>
+              <fieldset class="ov-layers">
+                <legend>Right layer</legend>
+                <label><input type="radio" name="worked-layer" value="aerial"><span>Aerial</span></label>
+                <label><input type="radio" name="worked-layer" value="reconstruction" checked><span>Reconstruction</span></label>
+                <label><input type="radio" name="worked-layer" value="alternative"><span>Alternative</span></label>
+                <label><input type="radio" name="worked-layer" value="reference"><span>Reference</span></label>
+              </fieldset>
+            </div>
           </div>
         </div>
       </div>
     </section>
   </div>
-  <footer class="ov-footer" id="landing-footer" aria-label="Overview footer">
-    <div class="ov-bound ov-footer-main">
-      <div class="ov-footer-identity"><img src="/web/assets/elevora-logo-dark.png" width="40" height="40" alt=""><span>Elevora</span></div>
-      <nav aria-label="Explore Elevora"><h2>Explore</h2><a href="#workspace" data-footer-page="workspace">Workspace</a><a href="#research" data-footer-page="research">Study results</a></nav>
-      <nav aria-label="Research materials"><h2>Research materials</h2><a href="/api/paper" target="_blank" rel="noopener">Read the paper ↗</a><a href="/api/study-files">Download source and results</a></nav>
-      <div class="ov-footer-end"><a href="#hero" id="footer-top">Back to top ↑</a><small>© 2026 Elevora</small></div>
+  <footer class="ev-footer" id="landing-footer" aria-label="Overview footer">
+    <div class="ev-footer-media" aria-hidden="true">
+      <video class="ev-footer-video" id="footer-earth-video" autoplay loop muted playsinline preload="metadata" poster="/web/assets/overview/footer-earth-poster.png" disablepictureinpicture disableremoteplayback>
+        <source src="/web/assets/overview/footer-earth.mp4" type="video/mp4">
+      </video>
+      <div class="ev-footer-scrim"></div>
+    </div>
+    <div class="ev-footer-inner">
+      <div class="ev-footer-top">
+        <div class="ev-footer-brand">
+          <img src="/web/assets/elevora-logo-light.png" width="24" height="24" alt="">
+          <span>Elevora</span>
+        </div>
+        <div class="ev-footer-actions">
+          <button type="button" class="ev-btn-light" data-sg-action="workspace">Open workspace <span aria-hidden="true">→</span></button>
+          <button type="button" class="ev-btn-outline" data-sg-action="research">Study results</button>
+        </div>
+      </div>
+      <div class="ev-footer-bottom">
+        <span>© 2026 Elevora</span>
+        <nav class="ev-footer-links" aria-label="Links">
+          <a href="/api/paper" target="_blank" rel="noopener">Paper PDF ↗</a>
+          <a href="/api/study-files">Source &amp; results ZIP</a>
+          <a href="#hero" id="footer-top">Back to top ↑</a>
+        </nav>
+      </div>
     </div>
   </footer>
 

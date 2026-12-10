@@ -1,12 +1,12 @@
 #research {
-  --study-paper: #f4f1e9;
-  --study-surface: #fffdf7;
-  --study-ink: #262720;
-  --study-muted: #575952;
-  --study-edge: #cccac0;
-  --study-accent: #ac3528;
-  --study-shade: #e7e4da;
-  --study-bar: #83857b;
+  --study-paper: #07080a;
+  --study-surface: #0d1015;
+  --study-ink: #f2f4f7;
+  --study-muted: #8b939e;
+  --study-edge: #232832;
+  --study-accent: #d79f82;
+  --study-shade: #151921;
+  --study-bar: #4f5866;
   --study-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
   max-width: none;
   padding: 112px clamp(24px,5vw,80px) 80px;
@@ -53,7 +53,7 @@
   background: var(--study-surface);
   color: var(--study-ink);
   border: 1px solid var(--study-edge);
-  border-top: 2px solid var(--study-ink);
+  border-top: 2px solid rgba(255, 255, 255, 0.35);
   --station: 23.27%;
 }
 .profile-caption {grid-column: 1; grid-row: 1}
@@ -70,8 +70,8 @@
 .profile-strip img {position: absolute; display: block; width: 100%; height: auto; top: 50%; left: 0; transform: translateY(-50%)}
 .profile-track {position: absolute; inset: 50% 0 auto; height: 1px; background: white; box-shadow: 0 1px 0 #323630aa}
 .profile-marker {position: absolute; inset: 0 auto 0 var(--station); width: 1px; background: var(--study-accent); pointer-events: none}
-.profile-strip .profile-marker {box-shadow: 1px 0 #fff9}
-.profile-strip .profile-marker::after {content: ""; position: absolute; top: 50%; left: 0; width: 8px; height: 8px; background: var(--study-accent); border: 2px solid white; transform: translate(-50%,-50%)}
+.profile-strip .profile-marker {box-shadow: 1px 0 rgba(7, 8, 10, 0.7)}
+.profile-strip .profile-marker::after {content: ""; position: absolute; top: 50%; left: 0; width: 8px; height: 8px; background: var(--study-accent); border: 2px solid #07080a; transform: translate(-50%,-50%)}
 .profile-plot {height: clamp(104px,10vw,152px)}
 .profile-plot canvas {display: block; width: 100%; height: 100%}
 .profile-ready .profile-strip, .profile-ready .profile-plot {cursor: crosshair; touch-action: pan-y}
@@ -110,7 +110,7 @@
 .cohort-selector input {position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0}
 #research .cohort-selector label span {display: flex; align-items: center; min-height: 36px; padding: 6px 12px; font-size: 13px; font-weight: 500; color: var(--study-muted); border-radius: 4px}
 #research .cohort-selector label:hover span {background: var(--study-shade)}
-#research .cohort-selector input:checked+span {background: var(--study-ink); color: var(--study-surface)}
+#research .cohort-selector input:checked+span {background: #ffffff; color: #07080a; font-weight: 600}
 #research .cohort-selector input:focus-visible+span {outline: 2px solid var(--study-accent); outline-offset: 1px}
 .accuracy-plot {background: var(--study-surface); border-block: 1px solid var(--study-edge); padding: 16px 12px 4px}
 .accuracy-plot-head, .accuracy-readout {display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; line-height: 1.5}
@@ -137,9 +137,9 @@
 #research #audit-cohorts {margin: 16px 0 12px}
 .audit-graphic {display: grid; width: 100%; grid-template-columns: repeat(25,minmax(0,1fr)); gap: 2px; border-block: 1px solid var(--study-edge); margin: 0; padding: 12px 0}
 .audit-graphic i {min-width: 0; height: 7px}
-.audit-yes {background: #676a60}
-.audit-no {background: repeating-linear-gradient(135deg, var(--study-accent) 0 2px, var(--study-surface) 2px 4px); outline: 1px solid var(--study-accent); outline-offset: -1px}
-.audit-under {background: #dddacf}
+.audit-yes {background: #6f7885}
+.audit-no {background: repeating-linear-gradient(135deg, var(--study-accent) 0 2px, #0d1015 2px 4px); outline: 1px solid var(--study-accent); outline-offset: -1px}
+.audit-under {background: #222832}
 .audit-key {list-style: none; padding: 0; margin: 12px 0; color: var(--study-muted); font-size: 13px}
 .audit-key li {display: flex; align-items: center; gap: 8px; padding: 4px 0}
 .audit-key i {width: 12px; height: 8px}

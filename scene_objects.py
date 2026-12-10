@@ -258,7 +258,8 @@ def mapped_buildings(footprints, relief, woody=None, roof_evidence=None):
         samples = (interior if interior.any() else member).astype(bool)
         obscured = False
         if woody is not None and np.mean(woody[region][samples]) >= .5:
-            visible = samples & ~woody[region] & roof_evidence[region]
+            evidence = roof_evidence[region] if roof_evidence is not None else True
+            visible = samples & ~woody[region] & evidence
             obscured = visible.sum() < max(24, .25 * samples.sum())
             samples = visible
         height = None if obscured else float(np.median(relief[region][samples]))
@@ -279,8 +280,9 @@ def mapped_buildings(footprints, relief, woody=None, roof_evidence=None):
     return buildings, painted
 
 
-def crown_instances(rgb, canopy, relief, ground_mask, shrub=False):
+def crown_instances(rgb, canopy, relief, shrub=False):
     # Split touching crowns at interior peaks; bound the spacing in broad stands.
+    painted = np.zeros(canopy.shape, dtype="uint8")
     dist = distance_transform_edt(np.pad(canopy, 1))[1:-1, 1:-1]
     smooth = gaussian_filter(dist, 1.2)
     peak_width, min_radius, min_area = (7, 1.5, 9) if shrub else (13, 2.5, 20)
@@ -315,8 +317,8 @@ def crown_instances(rgb, canopy, relief, ground_mask, shrub=False):
             rgb_color = np.percentile(rgb[window][member], 65, axis=0).round().astype(int)
             trees.append(dict(x=int(cx+window[1].start), y=int(cy+window[0].start),
                               rx=rx, ry=ry, height=top, color=rgb_color.tolist()))
-            ground_mask[window][member] = 1
-    return trees
+            painted[window][member] = 1
+    return trees, painted
 
 def scene_objects(rgb, cover, trees, relief, shrubs=None, grass=None, footprints=None,
                   roof_mask=None, height_prior=None, analysis_rgb=None, local_rows=False):
@@ -331,8 +333,9 @@ def scene_objects(rgb, cover, trees, relief, shrubs=None, grass=None, footprints
         buildings, ground_mask = mapped_buildings(footprints, relief, trees | shrubs, cover[3])
         roofs = footprints > 0
     available = ~ground_mask.astype(bool) & (relief > 0)
-    crowns = crown_instances(rgb, trees & available, relief, ground_mask)
-    bushes = crown_instances(rgb, shrubs & available, relief, ground_mask, shrub=True)
+    crowns, tree_mask = crown_instances(rgb, trees & available, relief)
+    bushes, shrub_mask = crown_instances(rgb, shrubs & available, relief, shrub=True)
+    ground_mask = ground_mask | tree_mask | shrub_mask
     grass_fraction = float(np.mean(grass & ~roofs)) if grass is not None else 0.
     return dict(buildings=buildings, trees=crowns, shrubs=bushes,
                 grass_fraction=grass_fraction, side=relief.shape[0],

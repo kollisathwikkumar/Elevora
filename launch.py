@@ -9,10 +9,10 @@ from urllib.error import URLError
 from urllib.request import urlopen
 import webbrowser
 
+from cache_paths import CACHE_ROOT as CACHE, DRIVE_D
+
 URL = "http://127.0.0.1:8765/"
 ROOT = Path(__file__).resolve().parent
-DRIVE_D = Path("D:/")
-CACHE = (DRIVE_D if DRIVE_D.exists() else Path(os.environ.get("LOCALAPPDATA", Path.home()))) / "ElevationStudioCache"
 
 
 def online():

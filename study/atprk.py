@@ -3,16 +3,15 @@ import argparse
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 from scipy.linalg import cho_factor, cho_solve
 from scipy.optimize import nnls
 from scipy.signal import fftconvolve
-from scipy.stats import rankdata
 
-from reconstruction import block_mean
+try:
+    from .reconstruction import BLOCK, COARSE_SIDE as SIDE, SIZE, block_mean, normalized_ranks
+except ImportError:
+    from reconstruction import BLOCK, COARSE_SIDE as SIDE, SIZE, block_mean, normalized_ranks
 
-BLOCK = 32
-SIDE = 14
 RANGES = np.geomspace(0.25, 12, 25)  # exponential length, in coarse-cell widths
 
 
@@ -41,7 +40,7 @@ class AreaKriging:
         return np.bincount(self.bin_id, weights=values) / self.count
 
     def predict(self, raw_score, y):
-        rank = ((rankdata(raw_score).reshape(raw_score.shape)-1)/(raw_score.size-1))[32:-32,32:-32]
+        rank = normalized_ranks(raw_score)[BLOCK:-BLOCK, BLOCK:-BLOCK]
         coarse_rank = block_mean(rank).ravel()
         regressors = np.column_stack((np.ones(coarse_rank.size), coarse_rank))
         intercept, slope = np.linalg.lstsq(regressors, y.ravel(), rcond=None)[0]
@@ -95,6 +94,8 @@ class AreaKriging:
 
 
 def french(estimator, archive, cache, root):
+    import pandas as pd
+
     rows = []
     for tile in sorted((archive/'tiles').glob('*.npz')):
         prior = archive/'priors'/(tile.stem+'.npy')
@@ -105,12 +106,13 @@ def french(estimator, archive, cache, root):
             truth = data['z'].astype(float)
         y = block_mean(truth)[1:-1,1:-1]
         pred, fit = estimator.predict(np.load(prior), y)
-        rows.append(dict(tile=tile.stem,split=split,mae=np.abs(pred-truth[32:-32,32:-32]).mean(),
+        rows.append(dict(tile=tile.stem,split=split,mae=np.abs(pred-truth[BLOCK:-BLOCK,BLOCK:-BLOCK]).mean(),
                          max_footprint_error=np.abs(block_mean(pred)-y).max(),**fit))
     pd.DataFrame(rows).to_csv(root/'results/atprk_tiles.csv',index=False)
 
 
 def dutch(estimator, cache, checkpoint, root):
+    import pandas as pd
     import torch
     from PIL import Image
     from transformers import AutoModelForDepthEstimation, AutoImageProcessor
@@ -130,7 +132,7 @@ def dutch(estimator, cache, checkpoint, root):
         with torch.inference_mode(), Image.open(folder/(w.tile+'_rgb.png')) as rgb:
             inputs = processor(images=rgb.convert('RGB'),return_tensors='pt').to(device)
             raw = model(**inputs).predicted_depth[:,None]
-            score = torch.nn.functional.interpolate(raw,size=(512,512),mode='bicubic',align_corners=False).squeeze().cpu().numpy()
+            score = torch.nn.functional.interpolate(raw,size=(SIZE,SIZE),mode='bicubic',align_corners=False).squeeze().cpu().numpy()
         pred, fit = estimator.predict(score,y)
         mapped = area @ pred @ area.T
         ref = np.load(folder/(w.tile+'_ref.npy'))[10:-10,10:-10]

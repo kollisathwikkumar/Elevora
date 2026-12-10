@@ -7,9 +7,12 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
+from shapely.geometry import Polygon
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import scene_land_cover
 from scene_objects import building_at, building_outlines
+from solver import SIZE
 
 
 class ImageOnlyObjectTests(unittest.TestCase):
@@ -43,8 +46,10 @@ class ImageOnlyObjectTests(unittest.TestCase):
         self.assertIsNone(building_at(units, 24, 27))
         self.assertEqual(building_at(units, 45, 45)["estimated_height_m"], 6)
         self.assertEqual(building_at(units, 55, 45)["estimated_height_m"], 12)
-        overlap = set(map(tuple, units[0]["rings"][0])) & set(map(tuple, units[1]["rings"][0]))
-        self.assertEqual(overlap, {(50, 10), (50, 75)})
+        poly_a = Polygon(units[0]["rings"][0])
+        poly_b = Polygon(units[1]["rings"][0])
+        self.assertTrue(poly_a.touches(poly_b))
+        self.assertGreater(poly_a.boundary.intersection(poly_b.boundary).length, 50)
 
     def test_veto_cut_that_isolates_a_sliver(self):
         roof = np.zeros((64, 96), bool)
@@ -68,13 +73,13 @@ class ImageOnlyObjectTests(unittest.TestCase):
             probabilities[3] = ~roof
             return probabilities
 
-        with patch("app.segment", segment), patch("canopy.segment", segment):
+        with patch("canopy.segment", segment):
             *_, mask = scene_land_cover(scene)
-        self.assertEqual(seen[0].shape[:2], (256, 512))
+        self.assertEqual(seen[0].shape[:2], (256, SIZE))
         y, x = np.nonzero(seen[0][..., 0] > 128)
         self.assertEqual(np.ptp(x), np.ptp(y))
-        self.assertEqual(mask.shape, (512, 512))
-        self.assertTrue(mask[256, 236])
+        self.assertEqual(mask.shape, (SIZE, SIZE))
+        self.assertTrue(mask[SIZE // 2, 236])
         self.assertFalse(mask[120, 236])
 
     def test_weak_height_keeps_outline_and_ground_texture(self):

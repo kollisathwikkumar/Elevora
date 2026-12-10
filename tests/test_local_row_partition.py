@@ -22,7 +22,7 @@ class LocalRowPartitionTests(unittest.TestCase):
         self.assertEqual(len(pieces), 4)
         self.assertTrue(unary_union(pieces).equals(outer.difference(courtyard)))
         self.assertEqual(sum(p.area for p in pieces), outer.area-courtyard.area)
-        self.assertTrue(pieces[0].touches(pieces[1]))
+        self.assertTrue(all(any(p.touches(q) for j, q in enumerate(pieces) if i != j) for i, p in enumerate(pieces)))
 
     def test_neighbour_proposal_cannot_force_a_cut(self):
         roof = box(20, 20, 70, 75)

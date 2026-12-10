@@ -5,7 +5,7 @@
   align-items: center;
   gap: 4px;
   padding: 8px 12px;
-  background: #f6f8fa;
+  background: #101319;
   border-bottom: 1px solid var(--line);
 }
 .compare-tools button {
@@ -17,16 +17,16 @@
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  color: #4c5965;
+  color: #8b939e;
   font-size: 12px;
   font-weight: 650;
 }
-.compare-tools button:hover { background: #e8edf0; }
+.compare-tools button:hover { background: #181d26; color: #f2f4f7; }
 .compare-tools button[aria-pressed="true"] {
-  color: #17252b;
-  background: #fff;
-  border-color: #bac8cc;
-  box-shadow: 0 1px 2px #0e253012;
+  color: #ffffff;
+  background: #1c212b;
+  border-color: #363e4c;
+  box-shadow: none;
 }
 .compare-icon {
   display: inline-block;
@@ -49,7 +49,7 @@
   --wipe-width: min(100%, calc(70vh * var(--map-ratio, 1)));
   --wipe-width: min(100%, calc(70svh * var(--map-ratio, 1)));
   --wipe-position: 50%;
-  background: #282927;
+  background: #080a0d;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-rows: auto auto;
   gap: 0;

@@ -2,15 +2,25 @@
 import argparse
 from pathlib import Path
 import numpy as np
-import pandas as pd
 from scipy.ndimage import map_coordinates
 from scipy.optimize import linprog, lsq_linear
 from scipy.stats import rankdata
 
+SIZE = 512
 BLOCK = 32
+QUERY = 16
+CORE = slice(BLOCK, SIZE - BLOCK)
+COUNT = (SIZE - 2 * BLOCK) // QUERY
+COARSE_SIDE = (SIZE - 2 * BLOCK) // BLOCK
 SHIFTS = [(0, 0), (-4, 0), (4, 0), (0, -4), (0, 4)]
 STEP = 2.0
 SLACK = 0.5
+
+
+def normalized_ranks(score):
+    array = np.asarray(score)
+    return ((rankdata(array).reshape(array.shape) - 1) / (array.size - 1)).astype("float32")
+
 
 def block_mean(array, n=BLOCK):
     h, w = array.shape[:2]
@@ -22,7 +32,7 @@ def design_image(score):
         t = 2 * np.linspace(0, 1, size)[:, None]
         return np.maximum(1 - abs(t - np.arange(3)), 0)
     terrain = np.einsum("ya,xb->yxab", hats(h), hats(w)).reshape(h, w, 9)
-    ranks = (rankdata(score).reshape(h, w) - 1) / (score.size - 1)
+    ranks = normalized_ranks(score).astype(float)
     ramps = np.clip(4*ranks[:, :, None] - np.arange(4), 0, 1)
     return np.concatenate((terrain, ramps), axis=2), ranks
 
@@ -112,6 +122,8 @@ def analyze(path, scorefile, split, example):
     return record,features
 
 def main():
+    import pandas as pd
+
     p=argparse.ArgumentParser()
     p.add_argument("archive",type=Path)
     p.add_argument("cache",type=Path)

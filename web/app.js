@@ -63,9 +63,8 @@ const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
 let pageEntrance;
 function revealPage(page) {
   pageEntrance?.revert();
-  if (!window.gsap || reducedMotionQuery.matches) return;
-  const targets = page === 'landing' ? ['.hero-copy', '.relief-figure'] :
-    page === 'research' ? ['#research .heading', '#research .research-grid'] :
+  if (page === 'landing' || !window.gsap || reducedMotionQuery.matches) return;
+  const targets = page === 'research' ? ['#research .heading', '#research .research-grid'] :
     [$('#scene-results').hidden ? '#import-heading' : '#scene-results .heading'];
   pageEntrance = window.gsap.from(targets, {y: 4, opacity: 0, duration: .22, stagger: .04,
     ease: 'power2.out', clearProps: 'transform,opacity'});
@@ -87,10 +86,11 @@ function changePage(page, record = true) {
   closeSiteMenu();
   if (isLanding) loadOverviewSurface();
   $('#hero').hidden = !isLanding;
-  $('#scroll-globe').hidden = !isLanding;
   if (landingFooter) landingFooter.hidden = !isLanding;
   for (const name of ['workspace', 'research']) $(`#${name}`).hidden = name !== page;
   document.body.dataset.page = page;
+  if (!isLanding) document.body.classList.remove('is-scrolled');
+  else window.dispatchEvent(new Event('elevora:overview-shown'));
   if (record && history.state?.elevoraPage !== page) {
     const hash = isLanding ? location.pathname + location.search : '#' + page;
     history.pushState({elevoraPage:page}, '', hash);

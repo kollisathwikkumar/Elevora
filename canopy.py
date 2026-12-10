@@ -1,14 +1,17 @@
 """Frozen aerial land cover and a conservative canopy-reduced preview."""
 from hashlib import sha256
-import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
+from typing import NamedTuple
 from urllib.request import urlopen
 
 import numpy as np
 import cv2
 from scipy.ndimage import binary_dilation, binary_propagation, distance_transform_edt, gaussian_filter
+
+from cache_paths import CACHE_ROOT
+from study.reconstruction import BLOCK
 
 REPO = "https://huggingface.co/alanoix/segformer_b0_flair_one"
 REVISION = "ce3f996fd63489f9f9f40d1aea740e3fb9c3f90c"
@@ -21,10 +24,15 @@ LOCK = Lock()
 BACKEND = None
 
 
+class LandCover(NamedTuple):
+    canopy: np.ndarray
+    anchors: np.ndarray
+    ground: np.ndarray
+    structures: np.ndarray
+
+
 def checkpoint_file(name):
-    drive = Path("D:/")
-    root = drive if drive.exists() else Path(os.environ.get("LOCALAPPDATA", Path.home()))
-    cache = root / "ElevationStudioCache" / "canopy"
+    cache = CACHE_ROOT / "canopy"
     cache.mkdir(parents=True, exist_ok=True)
     path = cache / name
     expected = FILES[name]
@@ -71,7 +79,7 @@ def land_cover(probabilities):
     canopy = (tree >= .5) & (building < .25)
     anchors = (~canopy) & (tree < .17) & (building < .2) & (ground >= .65)
     structures = (building >= .45) & (building >= ground)
-    return canopy, anchors, ground, structures
+    return LandCover(canopy, anchors, ground, structures)
 
 
 def roof_cover(rgb, original, mirrored, pixel_size=None):
@@ -82,7 +90,7 @@ def roof_cover(rgb, original, mirrored, pixel_size=None):
         return land_cover(original)
     canopy, anchors, ground, seeds = land_cover((original + mirrored) * .5)
     if not seeds.any():
-        return canopy, anchors, ground, seeds
+        return LandCover(canopy, anchors, ground, seeds)
     height, width = seeds.shape
     overview = cv2.resize(rgb, (max(32, width//2), max(32, height//2)), interpolation=cv2.INTER_AREA)
     probability = cv2.resize(segment(overview)[1], (width, height), interpolation=cv2.INTER_LINEAR)
@@ -103,7 +111,7 @@ def roof_cover(rgb, original, mirrored, pixel_size=None):
         supported[idx] = np.count_nonzero(pieces >= max(24, .015 * area[idx])) >= 2
     supported[0] = False
     roofs = seeds | supported[regions]
-    return canopy, anchors & ~roofs, ground, roofs
+    return LandCover(canopy, anchors & ~roofs, ground, roofs)
 
 
 def vegetation_masks(rgb, probabilities, mirrored=None):
@@ -177,7 +185,7 @@ def above_ground(values, cover, metric):
     # Ground labels near object edges can include fragments of a roof or canopy.
     anchors = anchors & ~binary_dilation(objects, iterations=3)
     rows, columns = values.shape
-    block = 32
+    block = BLOCK
     samples = []
     for row in range(0, rows, block):
         for column in range(0, columns, block):
